@@ -14,6 +14,7 @@ import com.imjotag.rentscan.bt.ElmConnection
 import com.imjotag.rentscan.obd.Dtc
 import com.imjotag.rentscan.obd.ObdService
 import com.imjotag.rentscan.obd.LivePids
+import com.imjotag.rentscan.obd.Vin
 import androidx.compose.runtime.mutableStateMapOf
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
@@ -32,6 +33,11 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     var protocol by mutableStateOf(""); private set
     var voltage by mutableStateOf(""); private set
     var readOnce by mutableStateOf(false); private set
+    var vin by mutableStateOf<String?>(null); private set
+    var brand by mutableStateOf<String?>(null); private set
+    /** 0 = nada, 1 = conectando Bluetooth, 2 = esperando que el auto responda (contacto) */
+    var connectStep by mutableStateOf(0); private set
+    var analyzing by mutableStateOf(false); private set
     val dtcs = mutableStateListOf<Dtc>()
 
     var busy by mutableStateOf<String?>(null); private set
@@ -94,33 +100,59 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     @SuppressLint("MissingPermission")
     fun connect(device: BluetoothDevice) = task("Conectando con ${device.name}…", "Conectar") {
         disconnect()
-        val c = ElmConnection(device)
-        elm = c
-        c.connect()
-        busy = "Detectando el auto…"
-        val o = ObdService(c)
-        o.init()
-        obd = o
-        protocol = o.protocol
-        voltage = o.voltage
-        connected = true
-        dtcs.clear()
-        readOnce = false
+        try {
+            connectStep = 1
+            val c = ElmConnection(device)
+            elm = c
+            c.connect()
+            connectStep = 2
+            busy = "Esperando al auto…"
+            val o = ObdService(c)
+            o.init()
+            obd = o
+            protocol = o.protocol
+            voltage = o.voltage
+            vin = runCatching { o.readVin() }.getOrNull()
+            brand = Vin.brand(vin)
+            dtcs.clear()
+            readOnce = false
+            connected = true
+        } finally {
+            connectStep = 0
+        }
+        // Primer análisis automático
+        busy = "Analizando el auto…"
+        analyzing = true
+        try {
+            val list = obd?.readAll() ?: emptyList()
+            dtcs.clear(); dtcs.addAll(list)
+            readOnce = true
+            mil = runCatching { obd?.milStatus() }.getOrNull()
+        } finally {
+            analyzing = false
+        }
     }
 
     fun disconnect() {
         stopLive()
         livePids.clear(); live.clear(); battery = null; mil = null; tab = 0
+        vin = null; brand = null
         elm?.close()
         obd = null
         connected = false
     }
 
-    fun read() = task("Leyendo fallas…", "Leer fallas") {
+    fun read() = task("Analizando el auto…", "Leer fallas") {
         val o = obd ?: return@task
-        val list = o.readAll()
-        dtcs.clear(); dtcs.addAll(list)
-        readOnce = true
+        analyzing = true
+        try {
+            val list = o.readAll()
+            dtcs.clear(); dtcs.addAll(list)
+            readOnce = true
+            mil = runCatching { o.milStatus() }.getOrNull()
+        } finally {
+            analyzing = false
+        }
     }
 
     fun clear() = task("Borrando fallas…", "Borrar fallas") {
@@ -140,6 +172,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     var tab by mutableStateOf(0)                       // 0 = Fallas, 1 = En vivo
     val livePids = mutableStateListOf<LivePids.Pid>()  // los que soporta este auto
     val live = mutableStateMapOf<Int, String>()        // código -> valor formateado
+    val liveRaw = mutableStateMapOf<Int, Float>()      // código -> número (para los relojes)
     var battery by mutableStateOf<String?>(null); private set
     var mil by mutableStateOf<Pair<Boolean, Int>?>(null); private set
     private var liveJob: Job? = null
@@ -164,7 +197,9 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                         if (!isActive) break
                         if (!p.fast && round % 4 != 0) continue
                         val d = runCatching { o.readPid(p.code, LivePids.bytesFor(p.code)) }.getOrNull()
-                        live[p.code] = d?.let { LivePids.format(p, p.calc(it)) } ?: "—"
+                        val v = d?.let { runCatching { p.calc(it) }.getOrNull() }
+                        live[p.code] = v?.let { LivePids.format(p, it) } ?: "—"
+                        if (v != null) liveRaw[p.code] = v.toFloat() else liveRaw.remove(p.code)
                     }
                     if (round % 4 == 0) battery = runCatching { o.batteryVoltage() }.getOrNull()
                     round++

@@ -72,6 +72,18 @@ class ObdService(val elm: ElmConnection) {
     /** Modo 04: borra fallas de motor y apaga el check. */
     suspend fun clear(): Boolean = elm.send("04", 8000).contains("44")
 
+    /** Modo 09 PID 02: número de chasis (VIN). Algunos autos no lo informan. */
+    suspend fun readVin(): String? {
+        val bytes = mutableListOf<Int>()
+        for (m in ElmParser.parse(elm.send("0902", 6000), bus)) {
+            val d = m.data.map { it.u() }
+            if (d.size < 3 || d[0] != 0x49 || d[1] != 0x02) continue
+            bytes += d.drop(3)
+        }
+        val vin = bytes.filter { it in 0x30..0x5A }.map { it.toChar() }.joinToString("")
+        return if (vin.length >= 17) vin.takeLast(17) else null
+    }
+
     // ---------- datos en vivo ----------
 
     /** Pregunta al auto qué datos soporta (0100, 0120, 0140… cada uno trae 32 bits). */

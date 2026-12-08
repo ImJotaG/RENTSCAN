@@ -24,8 +24,8 @@ jobs:
         with:
           gradle-version: "8.7"
 
-      # Si existe el secreto KEYSTORE_BASE64 se usa siempre la misma firma
-      # (necesario para actualizar sin desinstalar). Si no, se crea una clave temporal.
+      # Siempre la misma firma (secreto KEYSTORE_BASE64): sin ella Android no deja
+      # instalar encima. Si falta el secreto, la compilación se frena a propósito.
       - name: Clave de firma
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -34,11 +34,8 @@ jobs:
             echo "$KEYSTORE_BASE64" | tr -d ' \n\r' | base64 -d > $RUNNER_TEMP/release.jks
             echo "KEYSTORE_PASSWORD=rentscan" >> $GITHUB_ENV
           else
-            PASS=$(openssl rand -hex 16)
-            keytool -genkeypair -keystore $RUNNER_TEMP/release.jks -alias rentscan -keyalg RSA \
-              -keysize 2048 -validity 10000 -storepass $PASS -keypass $PASS -dname "CN=RentScan"
-            echo "::add-mask::$PASS"
-            echo "KEYSTORE_PASSWORD=$PASS" >> $GITHUB_ENV
+            echo "::error::Falta el secreto KEYSTORE_BASE64 (Settings > Secrets and variables > Actions)"
+            exit 1
           fi
           echo "KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> $GITHUB_ENV
 
