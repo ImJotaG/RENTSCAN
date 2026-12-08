@@ -19,6 +19,12 @@ import androidx.compose.runtime.mutableStateMapOf
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import com.imjotag.rentscan.net.Uploader
+import com.imjotag.rentscan.net.Server
+import com.imjotag.rentscan.net.AutoInfo
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import android.os.Build
+import com.imjotag.rentscan.BuildConfig
 import com.imjotag.rentscan.update.Updater
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -38,6 +44,35 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     /** 0 = nada, 1 = conectando Bluetooth, 2 = esperando que el auto responda (contacto) */
     var connectStep by mutableStateOf(0); private set
     var analyzing by mutableStateOf(false); private set
+    var autoInfo by mutableStateOf<AutoInfo?>(null); private set
+    var carPhoto by mutableStateOf<ImageBitmap?>(null); private set
+
+    /** Trae del panel los datos del auto (CarFlow) y la foto del modelo, sin frenar el análisis. */
+    private fun loadAutoInfo(v: String) {
+        if (serverKey.isBlank()) return
+        viewModelScope.launch {
+            val info = Server.auto(serverKey, v) ?: return@launch
+            autoInfo = info
+            info.fotoUrl?.let { url -> carPhoto = Server.foto(url)?.asImageBitmap() }
+        }
+    }
+
+    /** Sube el resultado del análisis al panel. */
+    private fun sendScan(accion: String) {
+        if (serverKey.isBlank()) return
+        val data = Server.json(mapOf(
+            "vin" to vin,
+            "equipo" to "${Build.MANUFACTURER} ${Build.MODEL}",
+            "version" to BuildConfig.VERSION_NAME,
+            "accion" to accion,
+            "check" to mil?.first,
+            "bateria" to (battery ?: voltage),
+            "protocolo" to protocol,
+            "fallas" to dtcs.map { mapOf("codigo" to it.code, "tipo" to it.kind.name.lowercase(), "descripcion" to (it.description ?: "")) },
+            "vivo" to livePids.associate { it.name to "${live[it.code] ?: "—"} ${it.unit}" },
+        ))
+        viewModelScope.launch { Server.escaneo(serverKey, data) }
+    }
     val dtcs = mutableStateListOf<Dtc>()
 
     var busy by mutableStateOf<String?>(null); private set
@@ -114,6 +149,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             voltage = o.voltage
             vin = runCatching { o.readVin() }.getOrNull()
             brand = Vin.brand(vin)
+            vin?.let { loadAutoInfo(it) }
             dtcs.clear()
             readOnce = false
             connected = true
@@ -131,12 +167,13 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         } finally {
             analyzing = false
         }
+        sendScan("Conectar y analizar")
     }
 
     fun disconnect() {
         stopLive()
         livePids.clear(); live.clear(); battery = null; mil = null; tab = 0
-        vin = null; brand = null
+        vin = null; brand = null; autoInfo = null; carPhoto = null
         elm?.close()
         obd = null
         connected = false
@@ -153,6 +190,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         } finally {
             analyzing = false
         }
+        sendScan("Analizar")
     }
 
     fun clear() = task("Borrando fallas…", "Borrar fallas") {
@@ -161,6 +199,8 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             delay(1500)
             val list = o.readAll()
             dtcs.clear(); dtcs.addAll(list)
+            mil = runCatching { o.milStatus() }.getOrNull()
+            sendScan("Borrar fallas")
             message = if (list.isEmpty()) "Fallas borradas"
             else "Quedaron ${list.size}: la causa sigue presente"
         } else {

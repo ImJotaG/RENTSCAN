@@ -16,7 +16,7 @@ Cada parte se prueba antes de pasar a la siguiente.
 ## Estado
 
 - [x] Parte 1
-- [ ] Parte 2
+- [x] Parte 2
 - [ ] Parte 3
 - [ ] Parte 4
 - [ ] Parte 5

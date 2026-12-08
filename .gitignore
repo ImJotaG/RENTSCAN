@@ -6,3 +6,7 @@ android/app/build/
 android/local.properties
 server/config.php
 server/storage/registros/*.txt
+server/storage/autos/
+server/storage/fotos/
+server/storage/carflow/
+server/storage/ajustes.json

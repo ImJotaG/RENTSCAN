@@ -221,12 +221,33 @@ private fun VehicleCard(vm: ScanViewModel, modifier: Modifier) {
         modifier.scale(enter).clip(RoundedCornerShape(20.dp))
             .background(C.Soft).padding(20.dp)
     ) {
-        Text(vm.brand ?: "Auto conectado", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        val info = vm.autoInfo
+        val title = listOfNotNull(info?.marca ?: vm.brand, info?.modelo).joinToString(" ").ifBlank { "Auto conectado" }
+        AnimatedContent(title, label = "titulo") { Text(it, fontSize = 24.sp, fontWeight = FontWeight.Bold, lineHeight = 28.sp) }
+        AnimatedVisibility(info?.matricula != null, enter = scaleIn(spring(dampingRatio = 0.5f)) + fadeIn()) {
+            Text(
+                info?.matricula ?: "", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, letterSpacing = 1.5.sp,
+                modifier = Modifier.padding(top = 6.dp).border(2.dp, C.Ink, RoundedCornerShape(6.dp)).padding(horizontal = 10.dp)
+            )
+        }
         Text(vm.vin?.let { "VIN $it" } ?: "VIN no informado", color = C.Muted, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
-        CarSilhouette(
-            Modifier.fillMaxWidth().height(if (wide) 150.dp else 110.dp).padding(vertical = 12.dp),
-            driving = (vm.liveRaw[0x0D] ?: 0f) > 0f
-        )
+        val detail = listOfNotNull(info?.anio, info?.color?.lowercase()?.replaceFirstChar { it.uppercase() }, info?.km?.let { "%,d km".format(it).replace(',', '.') }, info?.combustible?.lowercase()?.replaceFirstChar { it.uppercase() })
+        if (detail.isNotEmpty()) Text(detail.joinToString(" · "), color = C.Muted, fontSize = 13.sp)
+        val h = if (wide) 170.dp else 120.dp
+        AnimatedContent(vm.carPhoto, label = "foto", transitionSpec = { fadeIn(tween(500)) togetherWith fadeOut(tween(200)) }) { photo ->
+            if (photo != null) {
+                androidx.compose.foundation.Image(
+                    photo, null,
+                    modifier = Modifier.fillMaxWidth().height(h).padding(vertical = 12.dp).clip(RoundedCornerShape(14.dp)),
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                )
+            } else {
+                CarSilhouette(
+                    Modifier.fillMaxWidth().height(h).padding(vertical = 12.dp),
+                    driving = (vm.liveRaw[0x0D] ?: 0f) > 0f
+                )
+            }
+        }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             StatusChip("Batería", vm.battery ?: vm.voltage.ifBlank { "—" }, null)
             vm.mil?.let { (on, n) ->

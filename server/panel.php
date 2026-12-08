@@ -1,0 +1,389 @@
+<?php
+// Panel web de RentScan: autos escaneados, ficha de CarFlow, fotos de modelos y ajustes.
+require __DIR__ . '/carflow.php';
+
+session_name('rentscan_panel');
+session_start();
+
+function csrf(): string
+{
+    if (empty($_SESSION['csrf'])) $_SESSION['csrf'] = bin2hex(random_bytes(16));
+    return $_SESSION['csrf'];
+}
+
+function csrf_ok(): bool
+{
+    return hash_equals(csrf(), (string)($_POST['csrf'] ?? ''));
+}
+
+function ir(string $q): void
+{
+    header('Location: panel.php' . $q);
+    exit;
+}
+
+function flash(?string $m = null)
+{
+    if ($m !== null) { $_SESSION['flash'] = $m; return null; }
+    $x = $_SESSION['flash'] ?? null;
+    unset($_SESSION['flash']);
+    return $x;
+}
+
+$aj = ajustes();
+$p = $_GET['p'] ?? 'autos';
+
+// ---------------------------------------------------------------- acceso
+if (empty($aj['panel_hash'])) {
+    // Primera vez: elegir contraseña del panel
+    if ($_SERVER['REQUEST_METHOD'] === 'POST' && csrf_ok() && strlen((string)($_POST['pass'] ?? '')) >= 6) {
+        $aj['panel_hash'] = password_hash((string)$_POST['pass'], PASSWORD_DEFAULT);
+        guardar_ajustes($aj);
+        $_SESSION['ok'] = true;
+        ir('?p=ajustes');
+    }
+    pantalla_acceso('Elegí la contraseña del panel', 'Mínimo 6 caracteres. Se pide cada vez que entrás.', 'Guardar');
+    exit;
+}
+if (empty($_SESSION['ok'])) {
+    $error = '';
+    if ($_SERVER['REQUEST_METHOD'] === 'POST' && csrf_ok()) {
+        if (password_verify((string)($_POST['pass'] ?? ''), $aj['panel_hash'])) {
+            session_regenerate_id(true);
+            $_SESSION['ok'] = true;
+            ir('');
+        }
+        sleep(2);
+        $error = 'Contraseña incorrecta';
+    }
+    pantalla_acceso('Panel RentScan', 'Ingresá la contraseña del panel.', 'Entrar', $error);
+    exit;
+}
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && !csrf_ok()) { flash('La página venció, probá de nuevo.'); ir(''); }
+
+// ---------------------------------------------------------------- acciones
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $do = $_POST['do'] ?? '';
+    if ($do === 'consultar') {
+        $vin = strtoupper(trim((string)$_POST['vin']));
+        if (!vin_valido($vin)) { flash('El chasis tiene que tener 17 caracteres (sin I, O ni Q)'); ir(''); }
+        $auto = carflow_para($vin, true);
+        flash($auto['carflow_error'] ?? 'Ficha actualizada desde CarFlow');
+        ir('?p=auto&vin=' . $vin);
+    }
+    if ($do === 'ajustes') {
+        foreach (['carflow_user', 'web_user'] as $k) $aj[$k] = trim((string)$_POST[$k]);
+        foreach (['carflow_pass', 'web_pass'] as $k) if (($_POST[$k] ?? '') !== '') $aj[$k] = (string)$_POST[$k];
+        if (strlen((string)($_POST['panel_pass'] ?? '')) >= 6) $aj['panel_hash'] = password_hash((string)$_POST['panel_pass'], PASSWORD_DEFAULT);
+        guardar_ajustes($aj);
+        flash('Ajustes guardados');
+        ir('?p=ajustes');
+    }
+    if ($do === 'foto') {
+        $modelo = trim((string)$_POST['modelo']);
+        $f = $_FILES['foto'] ?? null;
+        if ($modelo === '' || !$f || $f['error'] !== UPLOAD_ERR_OK) { flash('Elegí una foto (error ' . ($f['error'] ?? '-') . ')'); ir('?p=modelos'); }
+        $ok = guardar_foto($f['tmp_name'], modelo_slug($modelo));
+        flash($ok ? "Foto guardada para $modelo" : 'No se pudo leer la imagen (usar JPG o PNG)');
+        ir('?p=modelos');
+    }
+    if ($do === 'borrar_foto') {
+        @unlink(FOTOS_DIR . '/' . modelo_slug((string)$_POST['modelo']) . '.jpg');
+        flash('Foto borrada');
+        ir('?p=modelos');
+    }
+    if ($do === 'salir') { session_destroy(); ir(''); }
+}
+
+/** Guarda la foto como JPG de hasta 1400 px de ancho. */
+function guardar_foto(string $tmp, string $slug): bool
+{
+    if (!is_dir(FOTOS_DIR)) mkdir(FOTOS_DIR, 0750, true);
+    $dest = FOTOS_DIR . "/$slug.jpg";
+    $info = @getimagesize($tmp);
+    if (!$info) return false;
+    if (!function_exists('imagecreatefromstring')) {
+        return $info[2] === IMAGETYPE_JPEG && move_uploaded_file($tmp, $dest);
+    }
+    $img = @imagecreatefromstring((string)file_get_contents($tmp));
+    if (!$img) return false;
+    $w = imagesx($img); $h = imagesy($img);
+    if ($w > 1400) {
+        $nh = (int)round($h * 1400 / $w);
+        $r = imagecreatetruecolor(1400, $nh);
+        imagefill($r, 0, 0, imagecolorallocate($r, 255, 255, 255));
+        imagecopyresampled($r, $img, 0, 0, 0, 0, 1400, $nh, $w, $h);
+        $img = $r;
+    } else {
+        // fondo blanco para PNG con transparencia
+        $r = imagecreatetruecolor($w, $h);
+        imagefill($r, 0, 0, imagecolorallocate($r, 255, 255, 255));
+        imagecopy($r, $img, 0, 0, 0, 0, $w, $h);
+        $img = $r;
+    }
+    return imagejpeg($img, $dest, 85);
+}
+
+/** Todos los autos guardados, el último escaneado primero. */
+function todos_los_autos(): array
+{
+    $out = [];
+    foreach (glob(AUTOS_DIR . '/*.json') ?: [] as $f) $out[] = leer_json($f);
+    usort($out, fn($a, $b) => strcmp($b['ultimo'] ?? $b['carflow']['consultado'] ?? '', $a['ultimo'] ?? $a['carflow']['consultado'] ?? ''));
+    return $out;
+}
+
+function fecha_corta(?string $f): string
+{
+    if (!$f) return '—';
+    $t = strtotime($f);
+    return $t ? date('d/m H:i', $t) : $f;
+}
+
+// ---------------------------------------------------------------- vistas
+function cabeza(string $titulo, string $activo): void
+{
+    $nav = ['autos' => 'Autos', 'modelos' => 'Modelos', 'ajustes' => 'Ajustes'];
+    ?><!DOCTYPE html>
+<html lang="es"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title><?= e($titulo) ?> · RentScan</title>
+<style><?= estilos() ?></style>
+</head><body>
+<header class="top">
+  <a class="brand" href="panel.php"><span class="ring"></span>Rent<b>Scan</b></a>
+  <nav><?php foreach ($nav as $k => $v): ?><a class="<?= $k === $activo ? 'on' : '' ?>" href="?p=<?= $k ?>"><?= $v ?></a><?php endforeach; ?></nav>
+  <form method="post"><input type="hidden" name="csrf" value="<?= csrf() ?>"><button class="link" name="do" value="salir">Salir</button></form>
+</header>
+<main>
+<?php if ($f = flash()): ?><div class="flash"><?= e($f) ?></div><?php endif;
+}
+
+function pie(): void
+{
+    echo "</main></body></html>";
+}
+
+function pantalla_acceso(string $titulo, string $sub, string $boton, string $error = ''): void
+{
+    ?><!DOCTYPE html>
+<html lang="es"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RentScan</title><style><?= estilos() ?></style></head>
+<body class="login">
+<form method="post" class="card login-card">
+  <div class="brand big"><span class="ring spin"></span>Rent<b>Scan</b></div>
+  <h2><?= e($titulo) ?></h2><p class="muted"><?= e($sub) ?></p>
+  <input type="hidden" name="csrf" value="<?= csrf() ?>">
+  <input type="password" name="pass" autofocus required minlength="6" placeholder="Contraseña">
+  <?php if ($error): ?><p class="err"><?= e($error) ?></p><?php endif; ?>
+  <button><?= e($boton) ?></button>
+</form></body></html><?php
+}
+
+function silueta(): string
+{
+    return '<svg viewBox="0 0 200 90" class="sil"><path d="M8 70V52q2-9 30-11l26-3q18-24 44-25h30q20 4 32 25 22 4 22 18v14z" fill="#ffe3d1" stroke="#f26b1d" stroke-width="2"/><circle cx="48" cy="70" r="13" fill="#1b1f24"/><circle cx="48" cy="70" r="6" fill="#d1d5db"/><circle cx="158" cy="70" r="13" fill="#1b1f24"/><circle cx="158" cy="70" r="6" fill="#d1d5db"/></svg>';
+}
+
+function tarjeta_foto(array $a): string
+{
+    $slug = foto_de($a);
+    return $slug ? '<img src="foto.php?m=' . e($slug) . '" alt="">' : silueta();
+}
+
+// ---------- autos
+if ($p === 'autos') {
+    $q = strtoupper(trim((string)($_GET['q'] ?? '')));
+    $autos = array_filter(todos_los_autos(), function ($a) use ($q) {
+        if ($q === '') return true;
+        return (strpos($a['vin'], $q) !== false) || (strpos(strtoupper($a['carflow']['matricula'] ?? ''), $q) !== false)
+            || (strpos(strtoupper(modelo_de($a)), $q) !== false);
+    });
+    cabeza('Autos', 'autos');
+    ?>
+    <div class="row">
+      <form class="search"><input name="q" value="<?= e($q) ?>" placeholder="Buscar por matrícula, chasis o modelo"><button>Buscar</button></form>
+      <form method="post" class="search"><input type="hidden" name="csrf" value="<?= csrf() ?>">
+        <input name="vin" placeholder="Consultar un chasis en CarFlow" maxlength="17" style="text-transform:uppercase">
+        <button name="do" value="consultar" class="ghost">Consultar</button></form>
+    </div>
+    <div class="grid">
+    <?php $i = 0; foreach ($autos as $a):
+        $cf = $a['carflow'] ?? null; $u = $a['escaneos'][0] ?? null; $n = $u ? count($u['fallas']) : null; ?>
+      <a class="car" href="?p=auto&vin=<?= e($a['vin']) ?>" style="--i:<?= $i++ ?>">
+        <div class="pic"><?= tarjeta_foto($a) ?></div>
+        <div class="info">
+          <b><?= e(modelo_de($a)) ?></b>
+          <span class="plate"><?= e($cf['matricula'] ?? 'Sin matrícula') ?></span>
+          <span class="muted mono"><?= e($a['vin']) ?></span>
+          <div class="chips">
+            <?php if ($n !== null): ?><span class="pill <?= $n ? 'bad' : 'ok' ?>"><?= $n ? "$n fallas" : 'Sin fallas' ?></span><?php endif; ?>
+            <?php if ($u && $u['check']): ?><span class="pill bad">Check</span><?php endif; ?>
+            <span class="muted small"><?= e(fecha_corta($a['ultimo'] ?? null)) ?></span>
+          </div>
+        </div>
+      </a>
+    <?php endforeach; ?>
+    </div>
+    <?php if (!$autos): ?><p class="muted">Todavía no hay autos. Aparecen cuando la tablet analiza uno o cuando consultás un chasis.</p><?php endif;
+    pie();
+    exit;
+}
+
+// ---------- ficha de un auto
+if ($p === 'auto') {
+    $vin = strtoupper((string)($_GET['vin'] ?? ''));
+    $a = leer_auto($vin);
+    $cf = $a['carflow'] ?? null;
+    cabeza(modelo_de($a), 'autos');
+    ?>
+    <div class="hero">
+      <div class="pic big"><?= tarjeta_foto($a) ?></div>
+      <div>
+        <h1><?= e(modelo_de($a)) ?></h1>
+        <div class="plate big"><?= e($cf['matricula'] ?? 'Sin matrícula') ?></div>
+        <p class="mono muted"><?= e($vin) ?></p>
+        <form method="post"><input type="hidden" name="csrf" value="<?= csrf() ?>"><input type="hidden" name="vin" value="<?= e($vin) ?>">
+          <button name="do" value="consultar">Actualizar desde CarFlow</button></form>
+        <?php if (!empty($a['carflow_error'])): ?>
+          <p class="err"><?= e($a['carflow_error']) ?></p>
+          <?php if (!empty($a['carflow_pasos'])): ?><p class="small muted">Pasos: <?php foreach ($a['carflow_pasos'] as $k => $v) echo e("$k: $v") . '<br>'; ?></p><?php endif; ?>
+        <?php endif; ?>
+      </div>
+    </div>
+    <?php if ($cf):
+        $filas = [
+            'Marca' => $cf['marca'], 'Modelo' => $cf['version'] ?: $cf['modelo'], 'Año' => $cf['anio'], 'Color' => $cf['color'],
+            'Combustible' => $cf['combustible'], 'Caja' => $cf['caja'], 'Tracción' => $cf['traccion'],
+            'Km (CarFlow)' => number_format((float)$cf['km'], 0, ',', '.'), 'Oficina' => $cf['oficina'], 'Estado' => $cf['estado'],
+            'Motor' => $cf['motor'], 'Padrón' => $cf['padron'] . ' ' . $cf['intendencia'], 'Empresa' => $cf['empresa'],
+            'Seguro' => trim($cf['aseguradora'] . ' · ' . $cf['cobertura'], ' ·'), 'Póliza' => trim($cf['poliza'] . ($cf['poliza_vence'] ? ' · vence ' . $cf['poliza_vence'] : '')),
+            'GPS' => $cf['gps'], 'Observaciones' => $cf['observaciones'],
+        ]; ?>
+      <h2>Ficha CarFlow <span class="muted small">consultada <?= e($cf['consultado']) ?></span></h2>
+      <div class="kv">
+        <?php $i = 0; foreach ($filas as $k => $v): if (trim((string)$v) === '') continue; ?>
+          <div style="--i:<?= $i++ ?>"><span><?= e($k) ?></span><b><?= e($v) ?></b></div>
+        <?php endforeach; ?>
+      </div>
+    <?php endif; ?>
+
+    <h2>Escaneos (<?= count($a['escaneos']) ?>)</h2>
+    <?php foreach ($a['escaneos'] as $i => $s): ?>
+      <details class="scan" <?= $i === 0 ? 'open' : '' ?> style="--i:<?= $i ?>">
+        <summary>
+          <b><?= e(fecha_corta($s['fecha'])) ?></b>
+          <span class="pill <?= $s['fallas'] ? 'bad' : 'ok' ?>"><?= $s['fallas'] ? count($s['fallas']) . ' fallas' : 'Sin fallas' ?></span>
+          <?php if ($s['check'] !== null): ?><span class="pill <?= $s['check'] ? 'bad' : 'ok' ?>">Check <?= $s['check'] ? 'encendido' : 'apagado' ?></span><?php endif; ?>
+          <span class="muted small"><?= e(trim($s['accion'] . ' · ' . $s['bateria'] . ' · ' . $s['equipo'], ' ·')) ?></span>
+        </summary>
+        <?php foreach ($s['fallas'] as $f): ?>
+          <div class="dtc"><b class="mono"><?= e($f['codigo']) ?></b><span><?= e($f['descripcion'] ?: 'Sin descripción') ?></span><span class="muted small"><?= e($f['tipo']) ?></span></div>
+        <?php endforeach; ?>
+        <?php if ($s['vivo']): ?>
+          <div class="live"><?php foreach ($s['vivo'] as $k => $v): ?><div><span><?= e($k) ?></span><b><?= e($v) ?></b></div><?php endforeach; ?></div>
+        <?php endif; ?>
+      </details>
+    <?php endforeach; ?>
+    <?php if (!$a['escaneos']): ?><p class="muted">Todavía no se escaneó con la tablet.</p><?php endif;
+    pie();
+    exit;
+}
+
+// ---------- modelos y fotos
+if ($p === 'modelos') {
+    $modelos = [];
+    foreach (todos_los_autos() as $a) {
+        $m = modelo_de($a);
+        $modelos[$m] = ($modelos[$m] ?? 0) + 1;
+    }
+    ksort($modelos);
+    cabeza('Modelos', 'modelos');
+    ?>
+    <p class="muted">La foto de cada modelo aparece en la tablet y en el panel. Conviene una foto del auto de costado, con fondo claro.</p>
+    <div class="grid">
+    <?php $i = 0; foreach ($modelos as $m => $n): $slug = modelo_slug($m); $tiene = is_file(FOTOS_DIR . "/$slug.jpg"); ?>
+      <form method="post" enctype="multipart/form-data" class="car model" style="--i:<?= $i++ ?>">
+        <input type="hidden" name="csrf" value="<?= csrf() ?>"><input type="hidden" name="modelo" value="<?= e($m) ?>">
+        <div class="pic"><?= $tiene ? '<img src="foto.php?m=' . e($slug) . '&t=' . filemtime(FOTOS_DIR . "/$slug.jpg") . '" alt="">' : silueta() ?></div>
+        <div class="info">
+          <b><?= e($m) ?></b><span class="muted small"><?= $n ?> auto<?= $n > 1 ? 's' : '' ?></span>
+          <label class="file"><input type="file" name="foto" accept="image/*" onchange="this.form.submit()"><span><?= $tiene ? 'Cambiar foto' : 'Subir foto' ?></span></label>
+          <input type="hidden" name="do" value="foto">
+        </div>
+      </form>
+    <?php endforeach; ?>
+    </div>
+    <?php if (!$modelos): ?><p class="muted">Los modelos aparecen cuando hay autos escaneados o consultados.</p><?php endif;
+    pie();
+    exit;
+}
+
+// ---------- ajustes
+cabeza('Ajustes', 'ajustes');
+?>
+<form method="post" class="card form">
+  <input type="hidden" name="csrf" value="<?= csrf() ?>">
+  <h2>CarFlow</h2>
+  <p class="muted small">Se usan solo desde este servidor para traer la ficha del auto por chasis. Las contraseñas no se vuelven a mostrar.</p>
+  <div class="two">
+    <label>Acceso web: usuario <small>(la ventanita del navegador al abrir sixt.hxapps.com)</small><input name="web_user" value="<?= e($aj['web_user'] ?? '') ?>"></label>
+    <label>Acceso web: contraseña<input type="password" name="web_pass" placeholder="<?= empty($aj['web_pass']) ? '' : 'guardada' ?>"></label>
+    <label>Usuario de CarFlow <small>(el del login)</small><input name="carflow_user" value="<?= e($aj['carflow_user'] ?? '') ?>"></label>
+    <label>Contraseña de CarFlow<input type="password" name="carflow_pass" placeholder="<?= empty($aj['carflow_pass']) ? '' : 'guardada' ?>"></label>
+  </div>
+  <h2>Panel</h2>
+  <label>Nueva contraseña del panel <small>(dejar vacío para no cambiarla)</small><input type="password" name="panel_pass" minlength="6"></label>
+  <button name="do" value="ajustes">Guardar</button>
+</form>
+<?php pie();
+
+function estilos(): string
+{
+    return <<<CSS
+:root{--a:#f26b1d;--ink:#1b1f24;--mut:#6b7280;--line:#e6e8eb;--soft:#f6f7f9;--ok:#16a34a;--bad:#dc2626}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:#fff}
+a{color:inherit;text-decoration:none}.muted{color:var(--mut)}.small{font-size:13px}.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
+.top{display:flex;align-items:center;gap:28px;padding:14px 28px;border-bottom:1px solid var(--line);position:sticky;top:0;background:rgba(255,255,255,.92);backdrop-filter:blur(8px);z-index:5}
+.brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:20px;letter-spacing:-.3px}.brand b{color:var(--a)}.brand.big{font-size:28px;justify-content:center;margin-bottom:8px}
+.ring{width:22px;height:22px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--a);display:inline-block}.ring.spin,.brand:hover .ring{animation:spin 1.1s linear infinite}
+.top nav{display:flex;gap:4px;flex:1}.top nav a{padding:7px 14px;border-radius:9px;color:var(--mut);transition:.2s}.top nav a:hover{background:var(--soft);color:var(--ink)}.top nav a.on{background:#fff4ec;color:var(--a);font-weight:600}
+.top form{margin:0}button.link{background:none;color:var(--mut);padding:0;font-weight:500}
+main{max-width:1200px;margin:0 auto;padding:26px 28px 60px;animation:rise .35s ease both}
+h1{margin:0;font-size:30px;letter-spacing:-.5px}h2{font-size:19px;margin:30px 0 12px}
+input{display:block;width:100%;margin-top:4px;padding:11px 13px;border:1px solid var(--line);border-radius:10px;font:inherit;transition:.2s}
+input:focus{outline:none;border-color:var(--a);box-shadow:0 0 0 3px rgba(242,107,29,.15)}
+button{background:var(--a);color:#fff;border:0;padding:11px 18px;border-radius:10px;font:inherit;font-weight:600;cursor:pointer;transition:transform .1s,filter .2s;white-space:nowrap}
+button:hover{filter:brightness(1.06)}button:active{transform:scale(.97)}button.ghost{background:#fff;color:var(--ink);border:1px solid var(--line)}
+.row{display:flex;gap:14px;flex-wrap:wrap;margin-bottom:20px}.search{display:flex;gap:8px;flex:1;min-width:300px;margin:0}.search input{margin:0}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:16px}
+.car{display:block;border:1px solid var(--line);border-radius:18px;overflow:hidden;background:#fff;transition:transform .2s,box-shadow .2s;animation:rise .4s ease both;animation-delay:calc(var(--i,0)*40ms)}
+.car:hover{transform:translateY(-3px);box-shadow:0 10px 30px rgba(0,0,0,.07)}
+.pic{background:var(--soft);aspect-ratio:16/9;display:flex;align-items:center;justify-content:center;overflow:hidden}.pic img{width:100%;height:100%;object-fit:cover}
+.pic .sil{width:62%}.car:hover .sil circle:nth-of-type(odd){animation:spin 1s linear infinite;transform-box:fill-box;transform-origin:center}
+.info{padding:14px 16px;display:flex;flex-direction:column;gap:3px}
+.plate{display:inline-block;align-self:flex-start;font-weight:800;letter-spacing:1px;border:2px solid var(--ink);border-radius:6px;padding:0 8px;font-size:14px}.plate.big{font-size:22px;margin:8px 0}
+.chips{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px}
+.pill{display:inline-block;padding:2px 10px;border-radius:20px;font-size:12px;font-weight:600;background:var(--soft);color:var(--mut)}.pill.ok{background:#e9f8ef;color:var(--ok)}.pill.bad{background:#fdecec;color:var(--bad)}
+.hero{display:grid;grid-template-columns:minmax(260px,460px) 1fr;gap:28px;align-items:center}.pic.big{border-radius:20px}
+@media(max-width:760px){.hero{grid-template-columns:1fr}}
+.kv{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}.kv div{background:var(--soft);border-radius:12px;padding:10px 14px;animation:rise .35s ease both;animation-delay:calc(var(--i,0)*25ms)}
+.kv span,.live span{display:block;font-size:12px;color:var(--mut)}
+.scan{border:1px solid var(--line);border-radius:14px;margin-bottom:10px;animation:rise .35s ease both;animation-delay:calc(var(--i,0)*40ms)}
+.scan summary{cursor:pointer;padding:14px 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.dtc{display:grid;grid-template-columns:110px 1fr auto;gap:12px;padding:10px 16px;border-top:1px solid var(--line)}
+.live{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;padding:12px 16px;border-top:1px solid var(--line)}.live div{background:var(--soft);border-radius:10px;padding:8px 12px}
+.model .info{gap:6px}label.file{display:inline-block;margin-top:6px;cursor:pointer}label.file input{display:none}label.file span{display:inline-block;background:var(--a);color:#fff;padding:8px 14px;border-radius:9px;font-weight:600;font-size:14px}
+.card{border:1px solid var(--line);border-radius:18px;padding:22px}.form{max-width:760px}.form h2{margin-top:6px}.form label{display:block;font-size:13px;color:var(--mut);margin-bottom:12px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}@media(max-width:700px){.two{grid-template-columns:1fr}}
+.flash{background:#fff4ec;border:1px solid #fbd3b8;color:#9a3f0b;padding:12px 16px;border-radius:12px;margin-bottom:18px;animation:rise .3s ease both}
+.err{color:var(--bad)}
+body.login{min-height:100vh;display:grid;place-items:center;background:var(--soft)}.login-card{width:360px;background:#fff;animation:pop .45s cubic-bezier(.2,1.4,.4,1) both;text-align:center}
+.login-card h2{margin:10px 0 0}.login-card button{width:100%;margin-top:12px}
+@keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes pop{from{opacity:0;transform:scale(.94)}to{opacity:1;transform:none}}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+CSS;
+}
