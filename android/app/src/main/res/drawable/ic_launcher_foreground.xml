@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Logo RentScan: aro gris, arco naranja (el "radar") y punto central -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M32,54 A22,22 0 1,1 76,54 A22,22 0 1,1 32,54"
+        android:strokeColor="#E6E8EB" android:strokeWidth="6" android:fillColor="#00000000" />
+    <path android:pathData="M54,32 A22,22 0 1,1 32,54"
+        android:strokeColor="#F26B1D" android:strokeWidth="6" android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+    <path android:pathData="M45,54 A9,9 0 1,1 63,54 A9,9 0 1,1 45,54" android:fillColor="#F26B1D" />
+</vector>
