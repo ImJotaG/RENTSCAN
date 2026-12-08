@@ -115,13 +115,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $ok = guardar_logo($f['tmp_name'], $slug);
             exit(json_encode(['ok' => $ok, 'msg' => $ok ? 'Logo de ' . strtoupper(str_replace('-', ' ', $slug)) : 'Imagen inválida'], JSON_UNESCAPED_UNICODE));
         }
-        $modelos = buscar_modelos($nombre);
-        if (!$modelos) exit(json_encode(['ok' => false, 'msg' => 'No coincide con ningún modelo'], JSON_UNESCAPED_UNICODE));
-        $ok = true;
-        foreach ($modelos as $i => $m) {
-            if ($i === 0) $ok = guardar_foto($f['tmp_name'], modelo_slug($m));
-            elseif ($ok) copy(FOTOS_DIR . '/' . modelo_slug($modelos[0]) . '.jpg', FOTOS_DIR . '/' . modelo_slug($m) . '.jpg');
-        }
+        [$exactos, $parciales] = buscar_modelos($nombre);
+        // El exacto siempre se reemplaza; las otras versiones solo si todavía no tienen foto
+        $parciales = array_values(array_filter($parciales, fn($m) => !is_file(FOTOS_DIR . '/' . modelo_slug($m) . '.jpg')));
+        $modelos = array_merge($exactos, $parciales);
+        if (!$exactos && !$parciales && !buscar_modelos($nombre)[2]) exit(json_encode(['ok' => false, 'msg' => 'No coincide con ningún modelo'], JSON_UNESCAPED_UNICODE));
+        if (!$modelos) exit(json_encode(['ok' => true, 'msg' => 'Todas sus versiones ya tenían foto (no se cambió nada)'], JSON_UNESCAPED_UNICODE));
+        if (!is_dir(FOTOS_DIR)) mkdir(FOTOS_DIR, 0750, true);
+        $tmp = FOTOS_DIR . '/_lote.jpg';
+        $ok = guardar_foto($f['tmp_name'], '_lote');
+        if ($ok) foreach ($modelos as $m) copy($tmp, FOTOS_DIR . '/' . modelo_slug($m) . '.jpg');
+        @unlink($tmp);
         $msg = count($modelos) === 1 ? "Foto de {$modelos[0]}" : 'Foto de ' . count($modelos) . ' modelos: ' . implode(', ', array_slice($modelos, 0, 6)) . (count($modelos) > 6 ? '…' : '');
         exit(json_encode(['ok' => $ok, 'msg' => $ok ? $msg : 'Imagen inválida'], JSON_UNESCAPED_UNICODE));
     }
@@ -163,13 +167,13 @@ function guardar_foto(string $tmp, string $slug): bool
 }
 
 /**
- * Modelos que corresponden a un nombre de archivo. Si hay uno exacto, ese solo;
- * si no, todos los que lo contienen (ej "kwid" -> Kwid Zen, Kwid Intense…).
+ * Modelos que corresponden a un nombre de archivo: [exactos, versiones que lo contienen, hubo alguno].
+ * Ej "onix" -> exacto CHEVROLET ONIX y versiones ONIX 1.2 LT, ONIX HB 1.0 LS…
  */
 function buscar_modelos(string $nombre): array
 {
     $q = modelo_slug($nombre);
-    if ($q === '') return null;
+    if ($q === '') return [[], [], false];
     $exacto = []; $parcial = [];
     foreach (todos_los_autos() as $a) {
         $m = modelo_de($a);
@@ -180,10 +184,9 @@ function buscar_modelos(string $nombre): array
             elseif (strpos('-' . $c . '-', '-' . $q . '-') !== false || strpos($c, $q) === 0) $parcial[$m] = true;
         }
     }
-    if ($exacto) return array_keys($exacto);
-    $out = array_keys($parcial);
-    sort($out);
-    return $out;
+    $par = array_keys(array_diff_key($parcial, $exacto));
+    sort($par);
+    return [array_keys($exacto), $par, (bool)($exacto || $parcial)];
 }
 
 /** Crea o actualiza un auto con los datos del listado de flota (no pisa una consulta de CarFlow reciente). */
