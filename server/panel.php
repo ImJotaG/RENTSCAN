@@ -95,6 +95,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         flash($ok ? "Logo guardado para $marca" : 'No se pudo leer la imagen (mejor PNG con fondo transparente)');
         ir('?p=marcas');
     }
+    // Carga en lote: el navegador ya convirtió cada imagen (PNG para logos, JPG para fotos)
+    if ($do === 'logo_lote' || $do === 'foto_lote') {
+        header('Content-Type: application/json; charset=utf-8');
+        $nombre = trim((string)($_POST['nombre'] ?? ''));
+        $f = $_FILES['archivo'] ?? null;
+        if ($nombre === '' || !$f || $f['error'] !== UPLOAD_ERR_OK) exit(json_encode(['ok' => false, 'msg' => 'No llegó el archivo']));
+        if ($do === 'logo_lote') {
+            $slug = modelo_slug($nombre);
+            $ok = guardar_logo($f['tmp_name'], $slug);
+            exit(json_encode(['ok' => $ok, 'msg' => $ok ? 'Logo de ' . strtoupper(str_replace('-', ' ', $slug)) : 'Imagen inválida'], JSON_UNESCAPED_UNICODE));
+        }
+        $modelo = buscar_modelo($nombre);
+        if ($modelo === null) exit(json_encode(['ok' => false, 'msg' => 'No coincide con ningún modelo'], JSON_UNESCAPED_UNICODE));
+        $ok = guardar_foto($f['tmp_name'], modelo_slug($modelo));
+        exit(json_encode(['ok' => $ok, 'msg' => $ok ? "Foto de $modelo" : 'Imagen inválida'], JSON_UNESCAPED_UNICODE));
+    }
     if ($do === 'borrar_foto') {
         @unlink(FOTOS_DIR . '/' . modelo_slug((string)$_POST['modelo']) . '.jpg');
         flash('Foto borrada');
@@ -130,6 +146,29 @@ function guardar_foto(string $tmp, string $slug): bool
         $img = $r;
     }
     return imagejpeg($img, $dest, 85);
+}
+
+/**
+ * Busca el modelo que corresponde a un nombre de archivo, ej "hunter-reev-4x4-elite" o
+ * "changan hunter reev". Primero coincidencia exacta, después parcial si es una sola.
+ */
+function buscar_modelo(string $nombre): ?string
+{
+    $q = modelo_slug($nombre);
+    if ($q === '') return null;
+    $exacto = []; $parcial = [];
+    foreach (todos_los_autos() as $a) {
+        $m = modelo_de($a);
+        $cf = $a['carflow'] ?? [];
+        $cands = array_filter([modelo_slug($m), modelo_slug($cf['modelo'] ?? ''), modelo_slug($cf['version'] ?? '')]);
+        foreach ($cands as $c) {
+            if ($c === $q) $exacto[$m] = true;
+            elseif (strpos($c, $q) !== false || strpos($q, $c) !== false) $parcial[$m] = true;
+        }
+    }
+    if (count($exacto) === 1) return array_key_first($exacto);
+    if (!$exacto && count($parcial) === 1) return array_key_first($parcial);
+    return null;
 }
 
 /** Guarda el logo como PNG (mantiene la transparencia), hasta 512 px. */
@@ -211,6 +250,64 @@ function pantalla_acceso(string $titulo, string $sub, string $boton, string $err
   <?php if ($error): ?><p class="err"><?= e($error) ?></p><?php endif; ?>
   <button><?= e($boton) ?></button>
 </form></body></html><?php
+}
+
+/** Bloque para subir muchas imágenes juntas; el navegador las convierte antes de subirlas. */
+function carga_lote(string $accion, string $boton, string $ayuda): string
+{
+    $csrf = csrf();
+    $esLogo = $accion === 'logo_lote' ? 'true' : 'false';
+    return <<<HTML
+<div class="card lote">
+  <label class="file"><input type="file" multiple accept="image/*,.svg" onchange="subirLote(this, '$accion', $esLogo)"><span>$boton</span></label>
+  <span class="muted small">$ayuda</span>
+  <ul class="res"></ul>
+</div>
+<script>
+async function convertir(file, esLogo) {
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  await new Promise((ok, mal) => { img.onload = ok; img.onerror = mal; img.src = url; });
+  let w = img.naturalWidth || 512, h = img.naturalHeight || 512;
+  const max = esLogo ? 512 : 1400;
+  // los SVG se dibujan nítidos a cualquier tamaño: llevarlos al máximo
+  const esSvg = /\.svg$/i.test(file.name) || file.type === 'image/svg+xml';
+  const k = esSvg ? max / Math.max(w, h) : Math.min(1, max / Math.max(w, h));
+  w = Math.round(w * k); h = Math.round(h * k);
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  if (!esLogo) { g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); }
+  g.drawImage(img, 0, 0, w, h);
+  URL.revokeObjectURL(url);
+  return await new Promise(r => c.toBlob(r, esLogo ? 'image/png' : 'image/jpeg', 0.88));
+}
+async function subirLote(input, accion, esLogo) {
+  const ul = input.closest('.lote').querySelector('.res');
+  ul.innerHTML = '';
+  for (const file of input.files) {
+    const li = document.createElement('li');
+    const nombre = file.name.replace(/\.[^.]+$/, '');
+    li.innerHTML = '<b></b> <span class="muted">subiendo…</span>';
+    li.querySelector('b').textContent = file.name;
+    ul.appendChild(li);
+    try {
+      const blob = await convertir(file, esLogo);
+      const fd = new FormData();
+      fd.append('csrf', '$csrf'); fd.append('do', accion); fd.append('nombre', nombre);
+      fd.append('archivo', blob, nombre + (esLogo ? '.png' : '.jpg'));
+      const r = await (await fetch('panel.php', { method: 'POST', body: fd })).json();
+      li.className = r.ok ? 'ok' : 'bad';
+      li.querySelector('span').textContent = r.msg;
+    } catch (e) {
+      li.className = 'bad';
+      li.querySelector('span').textContent = 'No se pudo leer la imagen';
+    }
+  }
+  const btn = document.createElement('a'); btn.href = location.href; btn.textContent = 'Ver resultado'; btn.className = 'ver';
+  ul.appendChild(btn);
+}
+</script>
+HTML;
 }
 
 function silueta(): string
@@ -338,6 +435,7 @@ if ($p === 'modelos') {
     cabeza('Modelos', 'modelos');
     ?>
     <p class="muted">La foto de cada modelo aparece en la tablet y en el panel. Conviene una foto del auto de costado, con fondo claro.</p>
+    <?= carga_lote('foto_lote', 'Subir varias fotos', 'El nombre del archivo es el modelo: hunter-reev-4x4-elite.jpg, master.png… Se asigna solo al modelo que coincida.') ?>
     <div class="grid">
     <?php $i = 0; foreach ($modelos as $m => $n): $slug = modelo_slug($m); $tiene = is_file(FOTOS_DIR . "/$slug.jpg"); ?>
       <form method="post" enctype="multipart/form-data" class="car model" style="--i:<?= $i++ ?>">
@@ -364,7 +462,8 @@ if ($p === 'marcas') {
     ksort($marcas);
     cabeza('Marcas', 'marcas');
     ?>
-    <p class="muted">El logo aparece en la tablet mientras escanea el auto. Mejor PNG con fondo transparente.</p>
+    <p class="muted">El logo aparece en la tablet mientras escanea el auto. Mejor PNG o SVG con fondo transparente.</p>
+    <?= carga_lote('logo_lote', 'Subir varios logos', 'Elegí todos los archivos juntos. El nombre del archivo es la marca: renault.png, toyota.svg, chevrolet.jpg…') ?>
     <form method="post" enctype="multipart/form-data" class="card row" style="align-items:end">
       <input type="hidden" name="csrf" value="<?= csrf() ?>"><input type="hidden" name="do" value="logo">
       <label style="flex:1">Marca<input name="marca" placeholder="Ej: Renault" required></label>
@@ -443,6 +542,9 @@ button:hover{filter:brightness(1.06)}button:active{transform:scale(.97)}button.g
 .two{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}@media(max-width:700px){.two{grid-template-columns:1fr}}
 .flash{background:#fff4ec;border:1px solid #fbd3b8;color:#9a3f0b;padding:12px 16px;border-radius:12px;margin-bottom:18px;animation:rise .3s ease both}
 .err{color:var(--bad)}
+.lote{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin-bottom:20px}.lote .res{flex-basis:100%;list-style:none;margin:0;padding:0}
+.lote li{padding:6px 0;border-top:1px solid var(--line);animation:rise .3s ease both}.lote li.ok span{color:var(--ok)}.lote li.bad span{color:var(--bad)}
+.lote .ver{display:inline-block;margin-top:10px;color:var(--a);font-weight:600}
 body.login{min-height:100vh;display:grid;place-items:center;background:var(--soft)}.login-card{width:360px;background:#fff;animation:pop .45s cubic-bezier(.2,1.4,.4,1) both;text-align:center}
 .login-card h2{margin:10px 0 0}.login-card button{width:100%;margin-top:12px}
 @keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
