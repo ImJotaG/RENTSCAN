@@ -3,6 +3,7 @@
 require __DIR__ . '/config.php';
 
 if (!hash_equals(RENTSCAN_KEY, (string)($_GET['k'] ?? ''))) {
+    sleep(2); // frena intentos de adivinar la clave
     http_response_code(401);
     exit('Falta la clave');
 }

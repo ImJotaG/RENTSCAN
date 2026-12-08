@@ -68,8 +68,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun upload(action: String) {
         if (serverKey.isBlank()) { lastUpload = "Falta cargar la clave del servidor"; return }
-        val id = Uploader.sendLog(serverKey, action, log)
-        lastUpload = if (id != null) "Registro enviado" else "No se pudo enviar el registro (¿sin internet o clave mal?)"
+        lastUpload = Uploader.sendLog(serverKey, action, log)
     }
 
     fun sendLogNow() {

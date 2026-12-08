@@ -23,6 +23,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import android.content.Intent
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -195,8 +197,9 @@ private fun LogScreen(vm: ScanViewModel) {
         var key by remember { mutableStateOf(vm.serverKey) }
         OutlinedTextField(
             value = key, onValueChange = { key = it }, singleLine = true,
-            label = { Text("Clave del servidor") },
-            modifier = Modifier.fillMaxWidth()
+            label = { Text("Clave del servidor (4 números)") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+            modifier = Modifier.width(260.dp)
         )
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

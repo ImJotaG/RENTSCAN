@@ -4,6 +4,7 @@ require __DIR__ . '/config.php';
 header('Content-Type: application/json; charset=utf-8');
 
 if (!hash_equals(RENTSCAN_KEY, $_SERVER['HTTP_X_KEY'] ?? '')) {
+    sleep(2); // frena intentos de adivinar la clave
     http_response_code(401);
     exit('{"error":"clave"}');
 }
