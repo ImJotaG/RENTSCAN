@@ -87,6 +87,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         flash($ok ? "Foto guardada para $modelo" : 'No se pudo leer la imagen (usar JPG o PNG)');
         ir('?p=modelos');
     }
+    if ($do === 'logo') {
+        $marca = trim((string)$_POST['marca']);
+        $f = $_FILES['logo'] ?? null;
+        if ($marca === '' || !$f || $f['error'] !== UPLOAD_ERR_OK) { flash('Elegí la marca y el logo'); ir('?p=marcas'); }
+        $ok = guardar_logo($f['tmp_name'], modelo_slug($marca));
+        flash($ok ? "Logo guardado para $marca" : 'No se pudo leer la imagen (mejor PNG con fondo transparente)');
+        ir('?p=marcas');
+    }
     if ($do === 'borrar_foto') {
         @unlink(FOTOS_DIR . '/' . modelo_slug((string)$_POST['modelo']) . '.jpg');
         flash('Foto borrada');
@@ -124,6 +132,30 @@ function guardar_foto(string $tmp, string $slug): bool
     return imagejpeg($img, $dest, 85);
 }
 
+/** Guarda el logo como PNG (mantiene la transparencia), hasta 512 px. */
+function guardar_logo(string $tmp, string $slug): bool
+{
+    if ($slug === '') return false;
+    if (!is_dir(LOGOS_DIR)) mkdir(LOGOS_DIR, 0750, true);
+    $dest = LOGOS_DIR . "/$slug.png";
+    $info = @getimagesize($tmp);
+    if (!$info) return false;
+    if (!function_exists('imagecreatefromstring')) {
+        return $info[2] === IMAGETYPE_PNG && move_uploaded_file($tmp, $dest);
+    }
+    $img = @imagecreatefromstring((string)file_get_contents($tmp));
+    if (!$img) return false;
+    $w = imagesx($img); $h = imagesy($img);
+    $k = min(1, 512 / max($w, $h));
+    $nw = max(1, (int)round($w * $k)); $nh = max(1, (int)round($h * $k));
+    $r = imagecreatetruecolor($nw, $nh);
+    imagealphablending($r, false);
+    imagesavealpha($r, true);
+    imagefill($r, 0, 0, imagecolorallocatealpha($r, 255, 255, 255, 127));
+    imagecopyresampled($r, $img, 0, 0, 0, 0, $nw, $nh, $w, $h);
+    return imagepng($r, $dest, 6);
+}
+
 /** Todos los autos guardados, el último escaneado primero. */
 function todos_los_autos(): array
 {
@@ -143,7 +175,7 @@ function fecha_corta(?string $f): string
 // ---------------------------------------------------------------- vistas
 function cabeza(string $titulo, string $activo): void
 {
-    $nav = ['autos' => 'Autos', 'modelos' => 'Modelos', 'ajustes' => 'Ajustes'];
+    $nav = ['autos' => 'Autos', 'modelos' => 'Modelos', 'marcas' => 'Marcas', 'ajustes' => 'Ajustes'];
     ?><!DOCTYPE html>
 <html lang="es"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -214,7 +246,7 @@ if ($p === 'autos') {
       <a class="car" href="?p=auto&vin=<?= e($a['vin']) ?>" style="--i:<?= $i++ ?>">
         <div class="pic"><?= tarjeta_foto($a) ?></div>
         <div class="info">
-          <b><?= e(modelo_de($a)) ?></b>
+          <b><?php if ($lg = logo_de(marca_de($a))): ?><img class="mini" src="foto.php?l=<?= e($lg) ?>" alt=""><?php endif; ?><?= e(modelo_de($a)) ?></b>
           <span class="plate"><?= e($cf['matricula'] ?? 'Sin matrícula') ?></span>
           <span class="muted mono"><?= e($a['vin']) ?></span>
           <div class="chips">
@@ -324,6 +356,34 @@ if ($p === 'modelos') {
     exit;
 }
 
+// ---------- marcas y logos
+if ($p === 'marcas') {
+    $marcas = [];
+    foreach (todos_los_autos() as $a) { $m = marca_de($a); if ($m !== '') $marcas[$m] = ($marcas[$m] ?? 0) + 1; }
+    foreach (glob(LOGOS_DIR . '/*.png') ?: [] as $f) { $sl = basename($f, '.png'); if (!array_filter(array_keys($marcas), fn($m) => modelo_slug($m) === $sl)) $marcas[strtoupper(str_replace('-', ' ', $sl))] = 0; }
+    ksort($marcas);
+    cabeza('Marcas', 'marcas');
+    ?>
+    <p class="muted">El logo aparece en la tablet mientras escanea el auto. Mejor PNG con fondo transparente.</p>
+    <form method="post" enctype="multipart/form-data" class="card row" style="align-items:end">
+      <input type="hidden" name="csrf" value="<?= csrf() ?>"><input type="hidden" name="do" value="logo">
+      <label style="flex:1">Marca<input name="marca" placeholder="Ej: Renault" required></label>
+      <label class="file"><input type="file" name="logo" accept="image/*" required onchange="this.form.submit()"><span>Subir logo</span></label>
+    </form>
+    <div class="grid logos">
+    <?php $i = 0; foreach ($marcas as $m => $n): $sl = logo_de($m); ?>
+      <form method="post" enctype="multipart/form-data" class="car model" style="--i:<?= $i++ ?>">
+        <input type="hidden" name="csrf" value="<?= csrf() ?>"><input type="hidden" name="marca" value="<?= e($m) ?>"><input type="hidden" name="do" value="logo">
+        <div class="pic logo"><?= $sl ? '<img src="foto.php?l=' . e($sl) . '&t=' . filemtime(LOGOS_DIR . "/$sl.png") . '" alt="">' : '<span class="muted">Sin logo</span>' ?></div>
+        <div class="info"><b><?= e($m) ?></b><span class="muted small"><?= $n ?> auto<?= $n === 1 ? '' : 's' ?></span>
+          <label class="file"><input type="file" name="logo" accept="image/*" onchange="this.form.submit()"><span><?= $sl ? 'Cambiar logo' : 'Subir logo' ?></span></label></div>
+      </form>
+    <?php endforeach; ?>
+    </div>
+    <?php pie();
+    exit;
+}
+
 // ---------- ajustes
 cabeza('Ajustes', 'ajustes');
 ?>
@@ -365,8 +425,8 @@ button:hover{filter:brightness(1.06)}button:active{transform:scale(.97)}button.g
 .car{display:block;border:1px solid var(--line);border-radius:18px;overflow:hidden;background:#fff;transition:transform .2s,box-shadow .2s;animation:rise .4s ease both;animation-delay:calc(var(--i,0)*40ms)}
 .car:hover{transform:translateY(-3px);box-shadow:0 10px 30px rgba(0,0,0,.07)}
 .pic{background:var(--soft);aspect-ratio:16/9;display:flex;align-items:center;justify-content:center;overflow:hidden}.pic img{width:100%;height:100%;object-fit:cover}
-.pic .sil{width:62%}.car:hover .sil circle:nth-of-type(odd){animation:spin 1s linear infinite;transform-box:fill-box;transform-origin:center}
-.info{padding:14px 16px;display:flex;flex-direction:column;gap:3px}
+.pic .sil{width:62%}.pic.logo{aspect-ratio:2/1;background:#fff;border-bottom:1px solid var(--line)}.pic.logo img{width:auto;height:70%;object-fit:contain}.car:hover .sil circle:nth-of-type(odd){animation:spin 1s linear infinite;transform-box:fill-box;transform-origin:center}
+.info{padding:14px 16px;display:flex;flex-direction:column;gap:3px}img.mini{height:18px;vertical-align:-3px;margin-right:6px}
 .plate{display:inline-block;align-self:flex-start;font-weight:800;letter-spacing:1px;border:2px solid var(--ink);border-radius:6px;padding:0 8px;font-size:14px}.plate.big{font-size:22px;margin:8px 0}
 .chips{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px}
 .pill{display:inline-block;padding:2px 10px;border-radius:20px;font-size:12px;font-weight:600;background:var(--soft);color:var(--mut)}.pill.ok{background:#e9f8ef;color:var(--ok)}.pill.bad{background:#fdecec;color:var(--bad)}.pill.rent{background:#fff4ec;color:var(--a)}

@@ -15,8 +15,12 @@ class ObdService(val elm: ElmConnection) {
     var voltage: String = ""
         private set
 
-    /** Configura el ELM y detecta el protocolo del auto. */
-    suspend fun init() {
+    /**
+     * Configura el ELM y espera a que el auto responda (hasta [waitMs]).
+     * Mientras el contacto no esté puesto, el ELM contesta "UNABLE TO CONNECT":
+     * se reintenta cada 2 segundos. [onWait] recibe los segundos que van.
+     */
+    suspend fun init(waitMs: Long = 120_000, cancelled: () -> Boolean = { false }, onWait: (Int) -> Unit = {}) {
         elm.send("ATZ", 5000)
         elm.send("ATE0")   // sin eco
         elm.send("ATL0")   // sin saltos de línea extra
@@ -24,9 +28,17 @@ class ObdService(val elm: ElmConnection) {
         elm.send("ATH1")   // con cabeceras (para saber qué módulo responde)
         elm.send("ATAT1")  // tiempos adaptativos
         elm.send("ATSP0")  // protocolo automático
-        val probe = elm.send("0100", 15000)
-        if (!probe.contains("41")) {
-            throw IllegalStateException("El auto no responde. ¿Contacto puesto? (${probe.take(40)})")
+        val start = System.currentTimeMillis()
+        while (true) {
+            val probe = elm.send("0100", 15000)
+            if (probe.contains("41 00") || probe.contains("4100")) break
+            val secs = ((System.currentTimeMillis() - start) / 1000).toInt()
+            if (cancelled()) throw IllegalStateException("Cancelado")
+            if (System.currentTimeMillis() - start > waitMs) {
+                throw IllegalStateException("El auto no respondió en ${waitMs / 1000} segundos. ¿Contacto puesto? (${probe.take(40)})")
+            }
+            onWait(secs)
+            kotlinx.coroutines.delay(2000)
         }
         val pn = elm.send("ATDPN").trim().trimStart('A').firstOrNull() ?: '0'
         bus = when (pn) {

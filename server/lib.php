@@ -5,6 +5,7 @@ require_once __DIR__ . '/config.php';
 const STORAGE = __DIR__ . '/storage';
 const AUTOS_DIR = STORAGE . '/autos';     // un JSON por VIN
 const FOTOS_DIR = STORAGE . '/fotos';     // una foto por modelo
+const LOGOS_DIR = STORAGE . '/logos';     // un logo por marca (PNG)
 const AJUSTES_FILE = STORAGE . '/ajustes.json';
 
 function e($s): string
@@ -81,6 +82,18 @@ function modelo_de(array $auto): string
     $cf = $auto['carflow'] ?? null;
     if ($cf && !empty($cf['modelo'])) return trim(($cf['marca'] ?? '') . ' ' . $cf['modelo']);
     return 'VIN ' . substr($auto['vin'], 0, 8);
+}
+
+/** Marca del auto: la de CarFlow, o la que deduce la app por el VIN. */
+function marca_de(array $auto): string
+{
+    return trim($auto['carflow']['marca'] ?? $auto['marca_vin'] ?? '');
+}
+
+function logo_de(string $marca): ?string
+{
+    $slug = modelo_slug($marca);
+    return ($slug !== '' && is_file(LOGOS_DIR . "/$slug.png")) ? $slug : null;
 }
 
 function foto_de(array $auto): ?string

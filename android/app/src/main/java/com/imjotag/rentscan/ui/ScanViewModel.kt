@@ -50,13 +50,20 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     var analyzing by mutableStateOf(false); private set
     var autoInfo by mutableStateOf<AutoInfo?>(null); private set
     var carPhoto by mutableStateOf<ImageBitmap?>(null); private set
+    var brandLogo by mutableStateOf<ImageBitmap?>(null); private set
+    var waitSeconds by mutableStateOf(0); private set
+    @Volatile private var cancelWait = false
+
+    /** Botón Cancelar mientras se espera que el auto despierte. */
+    fun cancelConnect() { cancelWait = true }
 
     /** Trae del panel los datos del auto (CarFlow) y la foto del modelo, sin frenar el análisis. */
     private fun loadAutoInfo(v: String) {
         if (serverKey.isBlank()) return
         viewModelScope.launch {
-            val info = Server.auto(serverKey, v) ?: return@launch
+            val info = Server.auto(serverKey, v, brand) ?: return@launch
             autoInfo = info
+            info.logoUrl?.let { url -> brandLogo = Server.foto(url)?.asImageBitmap() }
             info.fotoUrl?.let { url -> carPhoto = Server.foto(url)?.asImageBitmap() }
         }
     }
@@ -150,7 +157,9 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             connectStep = 2
             busy = "Esperando al auto…"
             val o = ObdService(c)
-            o.init()
+            cancelWait = false
+            waitSeconds = 0
+            o.init(cancelled = { cancelWait }) { waitSeconds = it }
             obd = o
             uds = UdsService(o)
             protocol = o.protocol
@@ -181,7 +190,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     fun disconnect() {
         stopLive()
         livePids.clear(); live.clear(); battery = null; mil = null; tab = 0
-        vin = null; brand = null; autoInfo = null; carPhoto = null
+        vin = null; brand = null; autoInfo = null; carPhoto = null; brandLogo = null
         uds = null; modules.clear(); moduleDtcs.clear(); moduleErrors.clear()
         elm?.close()
         obd = null

@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.graphicsLayer
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -220,3 +221,75 @@ fun Gauge(label: String, value: Float?, max: Float, unit: String, text: String, 
         }
     }
 }
+
+// ---------------------------------------------------------------- escáner de marca
+
+/**
+ * Se pone encima de la foto del auto mientras analiza: el logo de la marca
+ * (o su nombre si no hay logo) con una línea de escaneo que sube y baja.
+ */
+@Composable
+fun BrandScanner(
+    logo: androidx.compose.ui.graphics.ImageBitmap?,
+    brand: String?,
+    modifier: Modifier = Modifier
+) {
+    val t = rememberInfiniteTransition(label = "scan")
+    val y by t.animateFloat(0f, 1f, infiniteRepeatable(tween(1300, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "y")
+    val breathe by t.animateFloat(0.96f, 1.04f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "b")
+
+    Box(modifier, contentAlignment = Alignment.Center) {
+        // velo blanco para que resalte el logo
+        Canvas(Modifier.matchParentSize()) {
+            drawRect(Color.White.copy(alpha = 0.82f))
+            // grilla suave
+            val step = 18.dp.toPx()
+            var x = 0f
+            while (x < size.width) { drawLine(C.Accent.copy(alpha = 0.07f), Offset(x, 0f), Offset(x, size.height)); x += step }
+            var yy = 0f
+            while (yy < size.height) { drawLine(C.Accent.copy(alpha = 0.07f), Offset(0f, yy), Offset(size.width, yy)); yy += step }
+        }
+        if (logo != null) {
+            androidx.compose.foundation.Image(
+                logo, null,
+                modifier = Modifier.fillMaxHeight(0.55f).aspectRatio(logo.width.toFloat() / logo.height.coerceAtLeast(1))
+                    .graphicsLayerScale(breathe)
+            )
+        } else {
+            Text(
+                (brand ?: "Analizando").uppercase(), fontWeight = FontWeight.ExtraBold, fontSize = 26.sp,
+                letterSpacing = 3.sp, color = C.Ink, modifier = Modifier.graphicsLayerScale(breathe)
+            )
+        }
+        // línea de escaneo con estela
+        Canvas(Modifier.matchParentSize()) {
+            val ly = size.height * y
+            drawRect(
+                Brush.verticalGradient(
+                    listOf(Color.Transparent, C.Accent.copy(alpha = 0.22f)),
+                    startY = ly - 60.dp.toPx(), endY = ly
+                ),
+                topLeft = Offset(0f, (ly - 60.dp.toPx()).coerceAtLeast(0f)),
+                size = Size(size.width, (60.dp.toPx()).coerceAtMost(ly))
+            )
+            drawLine(C.Accent, Offset(0f, ly), Offset(size.width, ly), 3.dp.toPx())
+            // esquinas tipo visor
+            val c = 22.dp.toPx(); val w = 3.dp.toPx(); val m = 10.dp.toPx()
+            listOf(
+                Offset(m, m) to Pair(1f, 1f), Offset(size.width - m, m) to Pair(-1f, 1f),
+                Offset(m, size.height - m) to Pair(1f, -1f), Offset(size.width - m, size.height - m) to Pair(-1f, -1f)
+            ).forEach { (o, d) ->
+                drawLine(C.Accent, o, Offset(o.x + c * d.first, o.y), w, StrokeCap.Round)
+                drawLine(C.Accent, o, Offset(o.x, o.y + c * d.second), w, StrokeCap.Round)
+            }
+        }
+        Text(
+            "Escaneando", color = C.Accent, fontWeight = FontWeight.SemiBold, fontSize = 12.sp,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp)
+        )
+    }
+}
+
+private fun Modifier.graphicsLayerScale(s: Float) = this.then(
+    Modifier.graphicsLayer(scaleX = s, scaleY = s)
+)

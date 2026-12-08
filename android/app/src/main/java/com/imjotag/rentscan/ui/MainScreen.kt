@@ -6,6 +6,7 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -19,7 +20,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Bluetooth
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -69,7 +70,7 @@ fun MainScreen(vm: ScanViewModel) {
                 Box(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 20.dp)) {
                     when (s) {
                         0 -> DevicesScreen(vm)
-                        1 -> WaitingCarScreen()
+                        1 -> WaitingCarScreen(vm)
                         2 -> ConnectedScreen(vm)
                         else -> LogScreen(vm)
                     }
@@ -174,7 +175,7 @@ private fun DevicesScreen(vm: ScanViewModel) {
 // ---------------------------------------------------------------- esperando contacto
 
 @Composable
-private fun WaitingCarScreen() {
+private fun WaitingCarScreen(vm: ScanViewModel) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -184,6 +185,12 @@ private fun WaitingCarScreen() {
         Text("El ELM ya está conectado. Falta que el auto despierte.", color = C.Muted)
         Spacer(Modifier.height(32.dp))
         IgnitionAnimation()
+        Spacer(Modifier.height(28.dp))
+        AnimatedContent(vm.waitSeconds, label = "seg") { s ->
+            Text(if (s == 0) "Probando…" else "Esperando hace $s s (hasta 2 minutos)", color = C.Muted)
+        }
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(onClick = { vm.cancelConnect() }) { Text("Cancelar") }
     }
 }
 
@@ -223,7 +230,18 @@ private fun VehicleCard(vm: ScanViewModel, modifier: Modifier) {
     ) {
         val info = vm.autoInfo
         val title = listOfNotNull(info?.marca ?: vm.brand, info?.modelo).joinToString(" ").ifBlank { "Auto conectado" }
-        AnimatedContent(title, label = "titulo") { Text(it, fontSize = 24.sp, fontWeight = FontWeight.Bold, lineHeight = 28.sp) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            AnimatedVisibility(vm.brandLogo != null, enter = scaleIn(spring(dampingRatio = 0.5f)) + fadeIn()) {
+                vm.brandLogo?.let { lg ->
+                    androidx.compose.foundation.Image(
+                        lg, null,
+                        modifier = Modifier.padding(end = 10.dp).height(30.dp)
+                            .aspectRatio(lg.width.toFloat() / lg.height.coerceAtLeast(1))
+                    )
+                }
+            }
+            AnimatedContent(title, label = "titulo") { Text(it, fontSize = 24.sp, fontWeight = FontWeight.Bold, lineHeight = 28.sp) }
+        }
         AnimatedVisibility(info?.matricula != null, enter = scaleIn(spring(dampingRatio = 0.5f)) + fadeIn()) {
             Text(
                 info?.matricula ?: "", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, letterSpacing = 1.5.sp,
@@ -246,20 +264,28 @@ private fun VehicleCard(vm: ScanViewModel, modifier: Modifier) {
             }
         }
         val h = if (wide) 170.dp else 120.dp
-        AnimatedContent(vm.carPhoto, label = "foto", transitionSpec = { fadeIn(tween(500)) togetherWith fadeOut(tween(200)) }) { photo ->
-            if (photo != null) {
-                androidx.compose.foundation.Image(
-                    photo, null,
-                    modifier = Modifier.fillMaxWidth().height(h).padding(vertical = 12.dp).clip(RoundedCornerShape(14.dp)),
-                    contentScale = androidx.compose.ui.layout.ContentScale.Crop
-                )
-            } else {
-                CarSilhouette(
-                    Modifier.fillMaxWidth().height(h).padding(vertical = 12.dp),
-                    driving = (vm.liveRaw[0x0D] ?: 0f) > 0f
-                )
+        Box(
+            Modifier.fillMaxWidth().height(h).padding(vertical = 12.dp).clip(RoundedCornerShape(14.dp))
+                .clickable(enabled = vm.busy == null) { vm.read() }
+        ) {
+            AnimatedContent(vm.carPhoto, label = "foto", transitionSpec = { fadeIn(tween(500)) togetherWith fadeOut(tween(200)) }) { photo ->
+                if (photo != null) {
+                    androidx.compose.foundation.Image(
+                        photo, null, modifier = Modifier.fillMaxSize(),
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                    )
+                } else {
+                    CarSilhouette(Modifier.fillMaxSize(), driving = (vm.liveRaw[0x0D] ?: 0f) > 0f)
+                }
+            }
+            androidx.compose.animation.AnimatedVisibility(
+                vm.analyzing, enter = fadeIn(tween(250)), exit = fadeOut(tween(400)),
+                modifier = Modifier.matchParentSize()
+            ) {
+                BrandScanner(vm.brandLogo, vm.autoInfo?.marca ?: vm.brand, Modifier.fillMaxSize())
             }
         }
+        if (!vm.analyzing) Text("Tocá el auto para analizarlo de nuevo", color = C.Muted, fontSize = 12.sp)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             StatusChip("Batería", vm.battery ?: vm.voltage.ifBlank { "—" }, null)
             vm.mil?.let { (on, n) ->
@@ -325,7 +351,15 @@ private fun LiveScreen(vm: ScanViewModel) {
             Column(
                 Modifier.animateItem().clip(RoundedCornerShape(14.dp)).background(C.Soft).padding(16.dp)
             ) {
-                Text(p.name, color = C.Muted, fontSize = 13.sp, maxLines = 1)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(Color(0xFFFFF4EC)),
+                        contentAlignment = Alignment.Center
+                    ) { Icon(pidIcon(p.code), null, tint = C.Accent, modifier = Modifier.size(18.dp)) }
+                    Spacer(Modifier.width(8.dp))
+                    Text(p.name, color = C.Muted, fontSize = 13.sp, maxLines = 1)
+                }
+                Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.Bottom) {
                     AnimatedContent(
                         vm.live[p.code] ?: "…", label = "v",
@@ -337,6 +371,24 @@ private fun LiveScreen(vm: ScanViewModel) {
             }
         }
     }
+}
+
+/** Ícono para cada dato en vivo. */
+private fun pidIcon(code: Int): androidx.compose.ui.graphics.vector.ImageVector = when (code) {
+    0x05, 0x0F, 0x46 -> Icons.Outlined.Thermostat
+    0x5C -> Icons.Outlined.OilBarrel
+    0x42 -> Icons.Outlined.Bolt
+    0x04 -> Icons.Outlined.Equalizer
+    0x11, 0x49 -> Icons.Outlined.Tune
+    0x0B, 0x0A, 0x33 -> Icons.Outlined.Compress
+    0x10 -> Icons.Outlined.Air
+    0x0E -> Icons.Outlined.FlashOn
+    0x06, 0x07 -> Icons.Outlined.Tune
+    0x2F, 0x5E -> Icons.Outlined.LocalGasStation
+    0x1F -> Icons.Outlined.Timer
+    0x21 -> Icons.Outlined.WarningAmber
+    0x31, 0xA6 -> Icons.Outlined.Timeline
+    else -> Icons.Outlined.Speed
 }
 
 @Composable

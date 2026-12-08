@@ -24,7 +24,8 @@ data class AutoInfo(
     val estado: String? = null,       // "Libres", "Alquilados"…
     val cliente: String? = null,
     val afectacion: String? = null,   // número de afectación (contrato)
-    val devolucion: String? = null    // fecha de entrada prevista
+    val devolucion: String? = null,   // fecha de entrada prevista
+    val logoUrl: String? = null
 )
 
 /** Comunicación con el panel en el hosting (auto.php, escaneo.php). */
@@ -40,15 +41,17 @@ object Server {
 
     private fun JSONObject.str(k: String): String? = if (isNull(k)) null else optString(k).ifBlank { null }
 
-    suspend fun auto(key: String, vin: String): AutoInfo? = withContext(Dispatchers.IO) {
+    suspend fun auto(key: String, vin: String, marca: String?): AutoInfo? = withContext(Dispatchers.IO) {
         runCatching {
-            val c = open("auto.php?vin=" + URLEncoder.encode(vin, "UTF-8"), key)
+            val q = "auto.php?vin=" + URLEncoder.encode(vin, "UTF-8") +
+                (marca?.let { "&marca=" + URLEncoder.encode(it, "UTF-8") } ?: "")
+            val c = open(q, key)
             if (c.responseCode != 200) return@runCatching null
             val j = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
             AutoInfo(
                 j.str("marca"), j.str("modelo"), j.str("anio"), j.str("matricula"), j.str("color"),
                 if (j.isNull("km")) null else j.optInt("km"), j.str("combustible"), j.str("foto"), j.str("error"),
-                j.str("estado"), j.str("cliente"), j.str("afectacion"), j.str("devolucion")
+                j.str("estado"), j.str("cliente"), j.str("afectacion"), j.str("devolucion"), j.str("logo")
             )
         }.getOrNull()
     }
