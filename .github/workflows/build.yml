@@ -34,10 +34,20 @@ jobs:
             echo "$KEYSTORE_BASE64" | tr -d ' \n\r' | base64 -d > $RUNNER_TEMP/release.jks
             echo "KEYSTORE_PASSWORD=rentscan" >> $GITHUB_ENV
           else
-            echo "::error::Falta el secreto KEYSTORE_BASE64 (Settings > Secrets and variables > Actions)"
-            exit 1
+            echo "::warning::Falta el secreto KEYSTORE_BASE64: solo se verifica que compile, no se publica"
+            echo "SIN_FIRMA=1" >> $GITHUB_ENV
           fi
           echo "KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> $GITHUB_ENV
+
+      - name: Verificar que compila (sin firma)
+        if: env.SIN_FIRMA == '1'
+        run: gradle -p android assembleDebug --no-daemon
+
+      - name: Falta la firma fija
+        if: env.SIN_FIRMA == '1'
+        run: |
+          echo "::error::Compila bien, pero no se publica: falta el secreto KEYSTORE_BASE64"
+          exit 1
 
       - name: Compilar
         run: gradle -p android assembleRelease --no-daemon
