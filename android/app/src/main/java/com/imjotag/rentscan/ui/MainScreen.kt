@@ -43,6 +43,7 @@ fun MainScreen(vm: ScanViewModel) {
     Scaffold(snackbarHost = { SnackbarHost(snack) }, containerColor = Color.White) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
             Header(vm)
+            AnimatedVisibility(vm.update != null) { UpdateBanner(vm) }
             AnimatedContent(
                 targetState = vm.connected,
                 transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(150)) },
@@ -96,6 +97,26 @@ private fun Header(vm: ScanViewModel) {
     }
 }
 
+@Composable
+private fun UpdateBanner(vm: ScanViewModel) {
+    val u = vm.update ?: return
+    Column(Modifier.fillMaxWidth().background(Color(0xFFFFF4EC)).padding(horizontal = 24.dp, vertical = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Nueva versión ${u.name}", fontWeight = FontWeight.SemiBold)
+                Text("Instalada: ${BuildConfig.VERSION_NAME}", color = C.Muted, fontSize = 13.sp)
+            }
+            Button(onClick = { vm.installUpdate() }, enabled = vm.updateProgress == null) {
+                Text(if (vm.updateProgress == null) "Actualizar" else "Descargando…")
+            }
+        }
+        vm.updateProgress?.let {
+            Spacer(Modifier.height(8.dp))
+            LinearProgressIndicator(progress = { it }, modifier = Modifier.fillMaxWidth())
+        }
+    }
+}
+
 // ---------------------------------------------------------------- adaptadores
 
 @SuppressLint("MissingPermission")
@@ -125,7 +146,11 @@ private fun DevicesScreen(vm: ScanViewModel) {
             }
         }
         Spacer(Modifier.weight(1f))
-        Text("Versión ${BuildConfig.VERSION_NAME}", color = C.Muted, fontSize = 12.sp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Versión ${BuildConfig.VERSION_NAME}", color = C.Muted, fontSize = 12.sp)
+            Spacer(Modifier.width(8.dp))
+            TextButton(onClick = { vm.checkUpdate(manual = true) }) { Text("Buscar actualización") }
+        }
     }
 }
 

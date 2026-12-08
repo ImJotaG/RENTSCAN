@@ -35,7 +35,8 @@ class ElmConnection(private val device: BluetoothDevice) {
 
     @SuppressLint("MissingPermission")
     suspend fun connect() = withContext(Dispatchers.IO) {
-        BluetoothAdapter.getDefaultAdapter()?.cancelDiscovery()
+        // En Android 12+ cancelar la búsqueda pide otro permiso; si no lo hay, se sigue igual
+        try { BluetoothAdapter.getDefaultAdapter()?.cancelDiscovery() } catch (_: SecurityException) {}
         val s = try {
             device.createRfcommSocketToServiceRecord(SPP_UUID).also { it.connect() }
         } catch (e: IOException) {

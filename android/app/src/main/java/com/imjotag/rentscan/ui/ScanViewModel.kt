@@ -14,6 +14,7 @@ import com.imjotag.rentscan.bt.ElmConnection
 import com.imjotag.rentscan.obd.Dtc
 import com.imjotag.rentscan.obd.ObdService
 import com.imjotag.rentscan.net.Uploader
+import com.imjotag.rentscan.update.Updater
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -125,6 +126,42 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             else "Quedaron ${list.size}: la causa sigue presente"
         } else {
             message = "El auto no aceptó el borrado. Probá con motor apagado y contacto puesto."
+        }
+    }
+
+    // ---------- actualizaciones ----------
+    private val updater = Updater(app)
+    var update by mutableStateOf<Updater.Release?>(null); private set
+    var updateProgress by mutableStateOf<Float?>(null); private set
+
+    fun checkUpdate(manual: Boolean = false) {
+        viewModelScope.launch {
+            try {
+                update = updater.check()
+                if (manual && update == null) message = "Ya tenés la última versión"
+            } catch (e: Exception) {
+                if (manual) message = "No se pudo buscar actualización: ${e.message}"
+            }
+        }
+    }
+
+    fun installUpdate() {
+        val r = update ?: return
+        if (!updater.canInstall()) {
+            message = "Activá 'Permitir de esta fuente' para RentScan y volvé a tocar Actualizar"
+            updater.openInstallPermission()
+            return
+        }
+        if (updateProgress != null) return
+        viewModelScope.launch {
+            updateProgress = 0f
+            try {
+                updater.downloadAndInstall(r) { updateProgress = it }
+            } catch (e: Exception) {
+                message = "No se pudo descargar: ${e.message}"
+            } finally {
+                updateProgress = null
+            }
         }
     }
 
