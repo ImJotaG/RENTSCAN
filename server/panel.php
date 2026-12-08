@@ -95,6 +95,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         flash($ok ? "Logo guardado para $marca" : 'No se pudo leer la imagen (mejor PNG con fondo transparente)');
         ir('?p=marcas');
     }
+    // Importar flota: el navegador lee el Excel y manda solo las columnas necesarias, de a tandas
+    if ($do === 'importar') {
+        header('Content-Type: application/json; charset=utf-8');
+        $filas = json_decode((string)($_POST['filas'] ?? ''), true);
+        if (!is_array($filas)) exit('{"ok":false}');
+        $n = 0;
+        foreach ($filas as $f) if (importar_auto((array)$f)) $n++;
+        exit(json_encode(['ok' => true, 'n' => $n]));
+    }
     // Carga en lote: el navegador ya convirtió cada imagen (PNG para logos, JPG para fotos)
     if ($do === 'logo_lote' || $do === 'foto_lote') {
         header('Content-Type: application/json; charset=utf-8');
@@ -106,10 +115,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $ok = guardar_logo($f['tmp_name'], $slug);
             exit(json_encode(['ok' => $ok, 'msg' => $ok ? 'Logo de ' . strtoupper(str_replace('-', ' ', $slug)) : 'Imagen inválida'], JSON_UNESCAPED_UNICODE));
         }
-        $modelo = buscar_modelo($nombre);
-        if ($modelo === null) exit(json_encode(['ok' => false, 'msg' => 'No coincide con ningún modelo'], JSON_UNESCAPED_UNICODE));
-        $ok = guardar_foto($f['tmp_name'], modelo_slug($modelo));
-        exit(json_encode(['ok' => $ok, 'msg' => $ok ? "Foto de $modelo" : 'Imagen inválida'], JSON_UNESCAPED_UNICODE));
+        $modelos = buscar_modelos($nombre);
+        if (!$modelos) exit(json_encode(['ok' => false, 'msg' => 'No coincide con ningún modelo'], JSON_UNESCAPED_UNICODE));
+        $ok = true;
+        foreach ($modelos as $i => $m) {
+            if ($i === 0) $ok = guardar_foto($f['tmp_name'], modelo_slug($m));
+            elseif ($ok) copy(FOTOS_DIR . '/' . modelo_slug($modelos[0]) . '.jpg', FOTOS_DIR . '/' . modelo_slug($m) . '.jpg');
+        }
+        $msg = count($modelos) === 1 ? "Foto de {$modelos[0]}" : 'Foto de ' . count($modelos) . ' modelos: ' . implode(', ', array_slice($modelos, 0, 6)) . (count($modelos) > 6 ? '…' : '');
+        exit(json_encode(['ok' => $ok, 'msg' => $ok ? $msg : 'Imagen inválida'], JSON_UNESCAPED_UNICODE));
     }
     if ($do === 'borrar_foto') {
         @unlink(FOTOS_DIR . '/' . modelo_slug((string)$_POST['modelo']) . '.jpg');
@@ -149,10 +163,10 @@ function guardar_foto(string $tmp, string $slug): bool
 }
 
 /**
- * Busca el modelo que corresponde a un nombre de archivo, ej "hunter-reev-4x4-elite" o
- * "changan hunter reev". Primero coincidencia exacta, después parcial si es una sola.
+ * Modelos que corresponden a un nombre de archivo. Si hay uno exacto, ese solo;
+ * si no, todos los que lo contienen (ej "kwid" -> Kwid Zen, Kwid Intense…).
  */
-function buscar_modelo(string $nombre): ?string
+function buscar_modelos(string $nombre): array
 {
     $q = modelo_slug($nombre);
     if ($q === '') return null;
@@ -163,12 +177,42 @@ function buscar_modelo(string $nombre): ?string
         $cands = array_filter([modelo_slug($m), modelo_slug($cf['modelo'] ?? ''), modelo_slug($cf['version'] ?? '')]);
         foreach ($cands as $c) {
             if ($c === $q) $exacto[$m] = true;
-            elseif (strpos($c, $q) !== false || strpos($q, $c) !== false) $parcial[$m] = true;
+            elseif (strpos('-' . $c . '-', '-' . $q . '-') !== false || strpos($c, $q) === 0) $parcial[$m] = true;
         }
     }
-    if (count($exacto) === 1) return array_key_first($exacto);
-    if (!$exacto && count($parcial) === 1) return array_key_first($parcial);
-    return null;
+    if ($exacto) return array_keys($exacto);
+    $out = array_keys($parcial);
+    sort($out);
+    return $out;
+}
+
+/** Crea o actualiza un auto con los datos del listado de flota (no pisa una consulta de CarFlow reciente). */
+function importar_auto(array $f): bool
+{
+    $vin = strtoupper(preg_replace('/\s+/', '', (string)($f['chasis'] ?? '')));
+    if (!vin_valido($vin)) return false;
+    $t = fn($k) => trim((string)($f[$k] ?? ''));
+    $a = leer_auto($vin);
+    if (!empty($a['carflow_ts']) && time() - $a['carflow_ts'] < 12 * 3600) return true;
+    $contrato = $t('contrato');
+    $afe = preg_match('/^(\d+)\s*(.*)$/', $contrato, $m) ? $m[1] : '';
+    $cliente = trim($afe !== '' ? $m[2] : $contrato, " .-\t");
+    $fecha = fn($s) => preg_match('/^\d\d\/\d\d\/\d\d/', $s) ? $s : '';
+    $a['carflow'] = array_merge($a['carflow'] ?? [], [
+        'codigo' => preg_replace('/\.0$/', '', $t('codigo')),
+        'matricula' => $t('matricula'), 'marca' => strtoupper($t('marca')), 'modelo' => $t('modelo'),
+        'version' => $t('version'), 'anio' => preg_replace('/\.0$/', '', $t('anio')), 'color' => $t('color'),
+        'combustible' => $t('combustible_tipo'), 'km' => (int)round((float)$t('km')),
+        'oficina' => $t('oficina'), 'estado' => $t('estado'), 'motor' => $t('motor'),
+        'padron' => preg_replace('/\.0$/', '', $t('padron')), 'empresa' => $t('flota'),
+        'aseguradora' => $t('aseguradora'), 'cobertura' => $t('cobertura'), 'poliza' => preg_replace('/\.0$/', '', $t('poliza')),
+        'poliza_vence' => $fecha($t('poliza_vence')),
+        'cliente' => $cliente, 'afectacion' => $afe,
+        'consultado' => 'listado de flota ' . date('d/m/Y'),
+    ]);
+    $a['importado'] = date('Y-m-d H:i:s');
+    guardar_auto($a);
+    return true;
 }
 
 /** Guarda el logo como PNG (mantiene la transparencia), hasta 512 px. */
@@ -200,7 +244,8 @@ function todos_los_autos(): array
 {
     $out = [];
     foreach (glob(AUTOS_DIR . '/*.json') ?: [] as $f) $out[] = leer_json($f);
-    usort($out, fn($a, $b) => strcmp($b['ultimo'] ?? $b['carflow']['consultado'] ?? '', $a['ultimo'] ?? $a['carflow']['consultado'] ?? ''));
+    // primero los escaneados (el más reciente arriba), después el resto por modelo
+    usort($out, fn($a, $b) => [$b['ultimo'] ?? '', modelo_de($a)] <=> [$a['ultimo'] ?? '', modelo_de($b)]);
     return $out;
 }
 
@@ -214,7 +259,7 @@ function fecha_corta(?string $f): string
 // ---------------------------------------------------------------- vistas
 function cabeza(string $titulo, string $activo): void
 {
-    $nav = ['autos' => 'Autos', 'modelos' => 'Modelos', 'marcas' => 'Marcas', 'ajustes' => 'Ajustes'];
+    $nav = ['autos' => 'Autos', 'modelos' => 'Modelos', 'marcas' => 'Marcas', 'importar' => 'Importar flota', 'ajustes' => 'Ajustes'];
     ?><!DOCTYPE html>
 <html lang="es"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -329,6 +374,8 @@ if ($p === 'autos') {
         return (strpos($a['vin'], $q) !== false) || (strpos(strtoupper($a['carflow']['matricula'] ?? ''), $q) !== false)
             || (strpos(strtoupper(modelo_de($a)), $q) !== false);
     });
+    $total = count($autos);
+    $autos = array_slice($autos, 0, 120);
     cabeza('Autos', 'autos');
     ?>
     <div class="row">
@@ -351,12 +398,13 @@ if ($p === 'autos') {
             <?php if ($u && $u['check']): ?><span class="pill bad">Check</span><?php endif; ?>
             <?php if (!empty($cf['estado'])): ?><span class="pill <?= stripos($cf['estado'], 'alquil') !== false ? 'rent' : '' ?>"><?= e($cf['estado']) ?></span><?php endif; ?>
             <?php if (!empty($cf['cliente'])): ?><span class="small"><?= e($cf['cliente']) ?></span><?php endif; ?>
-            <span class="muted small"><?= e(fecha_corta($a['ultimo'] ?? null)) ?></span>
+            <?php if (!empty($a['ultimo'])): ?><span class="muted small">Escaneado <?= e(fecha_corta($a['ultimo'])) ?></span><?php endif; ?>
           </div>
         </div>
       </a>
     <?php endforeach; ?>
     </div>
+    <?php if ($total > count($autos)): ?><p class="muted">Mostrando <?= count($autos) ?> de <?= $total ?>. Usá el buscador para encontrar el resto.</p><?php endif; ?>
     <?php if (!$autos): ?><p class="muted">Todavía no hay autos. Aparecen cuando la tablet analiza uno o cuando consultás un chasis.</p><?php endif;
     pie();
     exit;
@@ -435,7 +483,7 @@ if ($p === 'modelos') {
     cabeza('Modelos', 'modelos');
     ?>
     <p class="muted">La foto de cada modelo aparece en la tablet y en el panel. Conviene una foto del auto de costado, con fondo claro.</p>
-    <?= carga_lote('foto_lote', 'Subir varias fotos', 'El nombre del archivo es el modelo: hunter-reev-4x4-elite.jpg, master.png… Se asigna solo al modelo que coincida.') ?>
+    <?= carga_lote('foto_lote', 'Subir varias fotos', 'El nombre del archivo es el modelo. Con el nombre completo va a ese modelo (renault-kwid-zen.jpg); con una parte va a todas sus versiones (kwid.jpg = todos los Kwid).') ?>
     <div class="grid">
     <?php $i = 0; foreach ($modelos as $m => $n): $slug = modelo_slug($m); $tiene = is_file(FOTOS_DIR . "/$slug.jpg"); ?>
       <form method="post" enctype="multipart/form-data" class="car model" style="--i:<?= $i++ ?>">
@@ -451,6 +499,60 @@ if ($p === 'modelos') {
     </div>
     <?php if (!$modelos): ?><p class="muted">Los modelos aparecen cuando hay autos escaneados o consultados.</p><?php endif;
     pie();
+    exit;
+}
+
+// ---------- importar flota
+if ($p === 'importar') {
+    cabeza('Importar flota', 'importar');
+    ?>
+    <p class="muted">Subí el listado de <b>Disponibilidad</b> de CarFlow (.xls, .xlsx o .csv). El archivo se lee en tu navegador y al servidor solo van chasis, matrícula, marca, modelo, año, color, km, estado, oficina, contrato y seguro: los importes y amortizaciones no se suben.</p>
+    <div class="card lote">
+      <label class="file"><input type="file" id="xls" accept=".xls,.xlsx,.csv"><span>Elegir listado</span></label>
+      <label class="small"><input type="checkbox" id="vendidos" style="display:inline;width:auto"> Incluir vendidos</label>
+      <div id="estado" class="muted small" style="flex-basis:100%"></div>
+      <div style="flex-basis:100%;height:8px;background:var(--soft);border-radius:4px;overflow:hidden"><div id="barra" style="height:100%;width:0;background:var(--a);transition:width .3s"></div></div>
+    </div>
+    <script src="assets/xlsx.full.min.js"></script>
+    <script>
+    const COLS = { // columna del listado -> campo
+      'nº chasis': 'chasis', 'vehículo': 'codigo', 'marca': 'marca', 'modelo': 'modelo', 'modelo particular': 'version',
+      'año': 'anio', 'flota': 'flota', 'matrícula': 'matricula', 'color': 'color', 'nº motor': 'motor', 'padrón': 'padron',
+      'kms actuales': 'km', 'estado actual': 'estado', 'oficina beneficiaria a': 'oficina', 'contrato actual': 'contrato',
+      'cobertura': 'cobertura', 'aseguradora': 'aseguradora', 'póliza': 'poliza', 'término': 'poliza_vence'
+    };
+    document.getElementById('xls').addEventListener('change', async (ev) => {
+      const est = document.getElementById('estado'), barra = document.getElementById('barra');
+      const file = ev.target.files[0]; if (!file) return;
+      est.textContent = 'Leyendo ' + file.name + '…';
+      const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+      const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' });
+      const hi = rows.findIndex(r => r.some(c => String(c).trim().toLowerCase() === 'nº chasis'));
+      if (hi < 0) { est.textContent = 'No encontré la columna "Nº Chasis" en el listado'; return; }
+      const head = rows[hi].map(c => String(c).trim().toLowerCase());
+      const incluirVendidos = document.getElementById('vendidos').checked;
+      const autos = [];
+      for (const r of rows.slice(hi + 1)) {
+        const o = {};
+        head.forEach((h, i) => { if (COLS[h] && o[COLS[h]] === undefined) o[COLS[h]] = String(r[i] ?? '').trim(); });
+        if (!o.chasis || o.chasis.replace(/\s/g, '').length !== 17) continue;
+        if (!incluirVendidos && /^vendid/i.test(o.estado || '')) continue;
+        autos.push(o);
+      }
+      let hechos = 0;
+      for (let i = 0; i < autos.length; i += 150) {
+        const fd = new FormData();
+        fd.append('csrf', '<?= csrf() ?>'); fd.append('do', 'importar');
+        fd.append('filas', JSON.stringify(autos.slice(i, i + 150)));
+        const r = await (await fetch('panel.php', { method: 'POST', body: fd })).json();
+        hechos += r.n || 0;
+        barra.style.width = Math.round(100 * Math.min(i + 150, autos.length) / autos.length) + '%';
+        est.textContent = 'Importando… ' + hechos + ' de ' + autos.length;
+      }
+      est.innerHTML = '<b style="color:var(--ok)">Listo: ' + hechos + ' autos importados.</b> <a href="?p=modelos" style="color:var(--a);font-weight:600">Ir a cargar las fotos de los modelos</a>';
+    });
+    </script>
+    <?php pie();
     exit;
 }
 
