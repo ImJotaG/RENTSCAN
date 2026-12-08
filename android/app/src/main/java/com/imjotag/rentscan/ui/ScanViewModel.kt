@@ -13,6 +13,10 @@ import androidx.lifecycle.viewModelScope
 import com.imjotag.rentscan.bt.ElmConnection
 import com.imjotag.rentscan.obd.Dtc
 import com.imjotag.rentscan.obd.ObdService
+import com.imjotag.rentscan.obd.LivePids
+import androidx.compose.runtime.mutableStateMapOf
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import com.imjotag.rentscan.net.Uploader
 import com.imjotag.rentscan.update.Updater
 import kotlinx.coroutines.delay
@@ -52,6 +56,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     /** Ejecuta una acción y al terminar sube el registro al hosting (si hay internet). */
     private fun task(label: String, action: String, block: suspend () -> Unit) {
         if (busy != null) return
+        stopLive() // el ELM atiende un pedido a la vez
         viewModelScope.launch {
             busy = label
             var result = "OK"
@@ -104,6 +109,8 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun disconnect() {
+        stopLive()
+        livePids.clear(); live.clear(); battery = null; mil = null; tab = 0
         elm?.close()
         obd = null
         connected = false
@@ -127,6 +134,53 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             message = "El auto no aceptó el borrado. Probá con motor apagado y contacto puesto."
         }
+    }
+
+    // ---------- datos en vivo ----------
+    var tab by mutableStateOf(0)                       // 0 = Fallas, 1 = En vivo
+    val livePids = mutableStateListOf<LivePids.Pid>()  // los que soporta este auto
+    val live = mutableStateMapOf<Int, String>()        // código -> valor formateado
+    var battery by mutableStateOf<String?>(null); private set
+    var mil by mutableStateOf<Pair<Boolean, Int>?>(null); private set
+    private var liveJob: Job? = null
+
+    fun startLive() {
+        val o = obd ?: return
+        if (liveJob != null || busy != null) return
+        liveJob = viewModelScope.launch {
+            try {
+                if (livePids.isEmpty()) {
+                    busy = "Preguntando qué datos tiene el auto…"
+                    val supported = try { o.supportedPids() } finally { busy = null }
+                    livePids.clear()
+                    livePids.addAll(LivePids.all.filter { it.code in supported })
+                    if (livePids.isEmpty()) message = "El auto no informa datos en vivo"
+                }
+                mil = runCatching { o.milStatus() }.getOrNull()
+                var round = 0
+                while (isActive) {
+                    // Los que cambian rápido en cada vuelta; el resto cada 4 vueltas
+                    for (p in livePids) {
+                        if (!isActive) break
+                        if (!p.fast && round % 4 != 0) continue
+                        val d = runCatching { o.readPid(p.code, LivePids.bytesFor(p.code)) }.getOrNull()
+                        live[p.code] = d?.let { LivePids.format(p, p.calc(it)) } ?: "—"
+                    }
+                    if (round % 4 == 0) battery = runCatching { o.batteryVoltage() }.getOrNull()
+                    round++
+                    delay(100)
+                }
+            } catch (e: Exception) {
+                message = "Datos en vivo: ${e.message}"
+            } finally {
+                if (liveJob === coroutineContext[Job]) liveJob = null
+            }
+        }
+    }
+
+    fun stopLive() {
+        liveJob?.cancel()
+        liveJob = null
     }
 
     // ---------- actualizaciones ----------

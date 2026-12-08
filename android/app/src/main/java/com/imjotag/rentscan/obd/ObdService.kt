@@ -71,4 +71,43 @@ class ObdService(val elm: ElmConnection) {
 
     /** Modo 04: borra fallas de motor y apaga el check. */
     suspend fun clear(): Boolean = elm.send("04", 8000).contains("44")
+
+    // ---------- datos en vivo ----------
+
+    /** Pregunta al auto qué datos soporta (0100, 0120, 0140… cada uno trae 32 bits). */
+    suspend fun supportedPids(): Set<Int> {
+        val out = mutableSetOf<Int>()
+        var base = 0x00
+        while (base <= 0xC0) {
+            val d = readPid(base, 4) ?: break
+            val bits = (d[0].toLong() shl 24) or (d[1].toLong() shl 16) or (d[2].toLong() shl 8) or d[3].toLong()
+            for (i in 1..32) {
+                if (bits and (1L shl (32 - i)) != 0L) out += base + i
+            }
+            if (!out.contains(base + 0x20)) break   // no hay más páginas
+            base += 0x20
+        }
+        return out
+    }
+
+    /** Lee un dato del modo 01. Devuelve los bytes A, B, C… o null si no respondió. */
+    suspend fun readPid(code: Int, bytes: Int): IntArray? {
+        val raw = elm.send("01%02X".format(code), 3000)
+        for (m in ElmParser.parse(raw, bus)) {
+            val d = m.data.map { it.u() }
+            if (d.size >= 2 + bytes && d[0] == 0x41 && d[1] == code) {
+                return d.subList(2, 2 + bytes).toIntArray()
+            }
+        }
+        return null
+    }
+
+    /** Estado del check (0101): encendido o no, y cuántas fallas guardadas. */
+    suspend fun milStatus(): Pair<Boolean, Int>? {
+        val d = readPid(0x01, 4) ?: return null
+        return (d[0] and 0x80 != 0) to (d[0] and 0x7F)
+    }
+
+    /** Voltaje de la batería medido por el propio ELM, ej "12.6V". */
+    suspend fun batteryVoltage(): String = elm.send("ATRV", 1500).trim()
 }

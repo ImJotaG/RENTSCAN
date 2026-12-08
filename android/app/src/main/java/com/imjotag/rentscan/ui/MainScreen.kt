@@ -12,6 +12,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
@@ -52,7 +55,7 @@ fun MainScreen(vm: ScanViewModel) {
                 Box(Modifier.fillMaxSize().padding(24.dp)) {
                     when {
                         vm.showLog -> LogScreen(vm)
-                        connected -> FaultsScreen(vm)
+                        connected -> ConnectedScreen(vm)
                         else -> DevicesScreen(vm)
                     }
                 }
@@ -151,6 +154,73 @@ private fun DevicesScreen(vm: ScanViewModel) {
             Spacer(Modifier.width(8.dp))
             TextButton(onClick = { vm.checkUpdate(manual = true) }) { Text("Buscar actualización") }
         }
+    }
+}
+
+// ---------------------------------------------------------------- conectado
+
+@Composable
+private fun ConnectedScreen(vm: ScanViewModel) {
+    // Datos en vivo solo mientras se ve esa pestaña
+    DisposableEffect(vm.tab) {
+        if (vm.tab == 1) vm.startLive()
+        onDispose { vm.stopLive() }
+    }
+    Column {
+        TabRow(selectedTabIndex = vm.tab, containerColor = Color.White) {
+            Tab(selected = vm.tab == 0, onClick = { vm.tab = 0 }, text = { Text("Fallas") })
+            Tab(selected = vm.tab == 1, onClick = { vm.tab = 1 }, text = { Text("En vivo") })
+        }
+        Spacer(Modifier.height(20.dp))
+        AnimatedContent(vm.tab, label = "tab") { t ->
+            if (t == 0) FaultsScreen(vm) else LiveScreen(vm)
+        }
+    }
+}
+
+@Composable
+private fun LiveScreen(vm: ScanViewModel) {
+    Column {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            StatusChip("Batería", vm.battery ?: "—", null)
+            vm.mil?.let { (on, n) ->
+                StatusChip("Check", if (on) "Encendido" else "Apagado", if (on) C.Bad else C.Ok)
+                StatusChip("Fallas guardadas", n.toString(), if (n > 0) C.Bad else C.Ok)
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(170.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            gridItems(vm.livePids, key = { it.code }) { p ->
+                Column(
+                    Modifier.animateItem().clip(RoundedCornerShape(14.dp)).background(C.Soft).padding(16.dp)
+                ) {
+                    Text(p.name, color = C.Muted, fontSize = 13.sp, maxLines = 1)
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        AnimatedContent(
+                            vm.live[p.code] ?: "…", label = "v",
+                            transitionSpec = { fadeIn(tween(120)) togetherWith fadeOut(tween(120)) }
+                        ) { v -> Text(v, fontSize = 30.sp, fontWeight = FontWeight.Bold) }
+                        Spacer(Modifier.width(6.dp))
+                        Text(p.unit, color = C.Muted, modifier = Modifier.padding(bottom = 6.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusChip(label: String, value: String, color: Color?) {
+    Column(
+        Modifier.clip(RoundedCornerShape(12.dp)).border(1.dp, C.Line, RoundedCornerShape(12.dp))
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+    ) {
+        Text(label, color = C.Muted, fontSize = 12.sp)
+        Text(value, fontWeight = FontWeight.SemiBold, color = color ?: C.Ink)
     }
 }
 
