@@ -20,4 +20,10 @@ Cada parte se prueba antes de pasar a la siguiente.
 - [ ] Parte 3
 - [ ] Parte 4
 - [ ] Parte 5
-- [ ] Parte 6
+- [ ] Parte 6## Cómo instalar en la tablet
+
+1. En la tablet, entrar a GitHub (navegador o app), repo **RENTSCAN** → **Releases**.
+2. Bajar `RentScan.apk` de la versión más nueva y abrirlo. La primera vez Android pide permitir instalar desde el navegador.
+3. Cada vez que se sube código, GitHub compila solo y aparece una versión nueva en Releases (tarda unos 5 minutos).
+
+Por ahora cada versión se firma con una clave distinta: para instalar una nueva hay que desinstalar la anterior. En la parte 6 se fija una clave para que se actualice encima.
