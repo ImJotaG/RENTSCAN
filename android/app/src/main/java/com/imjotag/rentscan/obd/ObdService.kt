@@ -38,7 +38,7 @@ class ObdService(val elm: ElmConnection) {
         voltage = elm.send("ATRV")
     }
 
-    private val isCan get() = bus != Bus.LEGACY
+    val isCan get() = bus != Bus.LEGACY
 
     /** Modo 03 / 07 / 0A. */
     suspend fun readDtcs(kind: Dtc.Kind): List<Dtc> {

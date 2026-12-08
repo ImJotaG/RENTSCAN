@@ -15,6 +15,9 @@ import com.imjotag.rentscan.obd.Dtc
 import com.imjotag.rentscan.obd.ObdService
 import com.imjotag.rentscan.obd.LivePids
 import com.imjotag.rentscan.obd.Vin
+import com.imjotag.rentscan.uds.UdsService
+import org.json.JSONArray
+import org.json.JSONObject
 import androidx.compose.runtime.mutableStateMapOf
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
@@ -33,6 +36,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
 
     private var elm: ElmConnection? = null
     private var obd: ObdService? = null
+    private var uds: UdsService? = null
 
     var paired by mutableStateOf<List<BluetoothDevice>>(emptyList()); private set
     var connected by mutableStateOf(false); private set
@@ -68,7 +72,10 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             "check" to mil?.first,
             "bateria" to (battery ?: voltage),
             "protocolo" to protocol,
-            "fallas" to dtcs.map { mapOf("codigo" to it.code, "tipo" to it.kind.name.lowercase(), "descripcion" to (it.description ?: "")) },
+            "fallas" to (dtcs + moduleDtcs.values.flatten()).map { d ->
+                val mod = modules.firstOrNull { it.requestId == d.module }?.label
+                mapOf("codigo" to d.code, "tipo" to (mod ?: d.kind.name.lowercase()), "descripcion" to (d.description ?: ""))
+            },
             "vivo" to livePids.associate { it.name to "${live[it.code] ?: "—"} ${it.unit}" },
         ))
         viewModelScope.launch { Server.escaneo(serverKey, data) }
@@ -145,6 +152,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             val o = ObdService(c)
             o.init()
             obd = o
+            uds = UdsService(o)
             protocol = o.protocol
             voltage = o.voltage
             vin = runCatching { o.readVin() }.getOrNull()
@@ -174,6 +182,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         stopLive()
         livePids.clear(); live.clear(); battery = null; mil = null; tab = 0
         vin = null; brand = null; autoInfo = null; carPhoto = null
+        uds = null; modules.clear(); moduleDtcs.clear(); moduleErrors.clear()
         elm?.close()
         obd = null
         connected = false
@@ -181,6 +190,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
 
     fun read() = task("Analizando el auto…", "Leer fallas") {
         val o = obd ?: return@task
+        uds?.reset()
         analyzing = true
         try {
             val list = o.readAll()
@@ -195,6 +205,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clear() = task("Borrando fallas…", "Borrar fallas") {
         val o = obd ?: return@task
+        uds?.reset()
         if (o.clear()) {
             delay(1500)
             val list = o.readAll()
@@ -206,6 +217,112 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             message = "El auto no aceptó el borrado. Probá con motor apagado y contacto puesto."
         }
+    }
+
+    // ---------- módulos (airbag, ABS, carrocería…) ----------
+    val modules = mutableStateListOf<UdsService.Module>()
+    val moduleDtcs = mutableStateMapOf<String, List<Dtc>>()   // requestId -> fallas
+    val moduleErrors = mutableStateMapOf<String, String>()
+    var scanProgress by mutableStateOf<Float?>(null); private set
+
+    private fun modelKey() = vin?.take(8)
+
+    /** Los módulos encontrados se guardan por modelo: el próximo auto igual no hay que buscarlos. */
+    private fun saveModules() {
+        val k = modelKey() ?: return
+        val arr = JSONArray()
+        modules.forEach { arr.put(JSONObject().put("req", it.requestId).put("res", it.responseId).put("name", it.name).put("sys", it.systemName).put("part", it.partNumber)) }
+        prefs.edit().putString("mods_$k", arr.toString()).apply()
+    }
+
+    private fun loadSavedModules(): Boolean {
+        val k = modelKey() ?: return false
+        val arr = runCatching { JSONArray(prefs.getString("mods_$k", null) ?: return false) }.getOrNull() ?: return false
+        modules.clear()
+        for (i in 0 until arr.length()) {
+            val j = arr.getJSONObject(i)
+            modules += UdsService.Module(j.getString("req"), j.getString("res"), j.optString("name"), j.optString("part"), j.optString("sys"))
+        }
+        return modules.isNotEmpty()
+    }
+
+    fun openModulesTab() {
+        if (modules.isEmpty()) loadSavedModules()
+    }
+
+    fun discoverModules() = task("Buscando módulos…", "Buscar módulos") {
+        val u = uds ?: return@task
+        if (obd?.isCan != true) throw IllegalStateException("Este auto no usa CAN: solo se pueden leer fallas de motor")
+        analyzing = true
+        try {
+            scanProgress = 0f
+            val found = u.discover { done, total, n ->
+                scanProgress = done.toFloat() / total
+                busy = "Buscando módulos… $n encontrados"
+            }
+            modules.clear(); modules.addAll(found)
+            moduleDtcs.clear(); moduleErrors.clear()
+            saveModules()
+            message = if (found.isEmpty()) "No respondió ningún módulo" else "${found.size} módulos encontrados"
+            // Leer las fallas de todos de una vez
+            found.forEachIndexed { i, m ->
+                scanProgress = i.toFloat() / found.size
+                busy = "Leyendo ${m.label}…"
+                readModuleInternal(u, m)
+            }
+        } finally {
+            scanProgress = null
+            analyzing = false
+            runCatching { u.reset() }
+        }
+        sendScan("Buscar módulos")
+    }
+
+    fun readAllModules() = task("Leyendo módulos…", "Leer módulos") {
+        val u = uds ?: return@task
+        analyzing = true
+        try {
+            modules.forEachIndexed { i, m ->
+                scanProgress = i.toFloat() / modules.size
+                busy = "Leyendo ${m.label}…"
+                readModuleInternal(u, m)
+            }
+        } finally {
+            scanProgress = null
+            analyzing = false
+            runCatching { u.reset() }
+        }
+        sendScan("Leer módulos")
+    }
+
+    private suspend fun readModuleInternal(u: UdsService, m: UdsService.Module) {
+        try {
+            val list = u.readDtcs(m)
+            list.forEach { it.description = com.imjotag.rentscan.obd.Descripciones.get(it.code) }
+            moduleDtcs[m.requestId] = list
+            moduleErrors.remove(m.requestId)
+            // Si el módulo no dijo su nombre, deducirlo por sus fallas
+            if (m.name.isBlank() && m.systemName.isBlank() && list.any { Dtc.looksLikeAirbag(it.code) }) {
+                m.name = "Airbag (probable)"
+                saveModules()
+            }
+        } catch (e: Exception) {
+            moduleErrors[m.requestId] = e.message ?: "Error"
+        }
+    }
+
+    fun clearModule(m: UdsService.Module) = task("Borrando ${m.label}…", "Borrar módulo ${m.requestId}") {
+        val u = uds ?: return@task
+        try {
+            u.clearDtcs(m)
+            delay(1000)
+            readModuleInternal(u, m)
+        } finally {
+            runCatching { u.reset() }
+        }
+        val left = moduleDtcs[m.requestId]?.size ?: 0
+        message = if (left > 0) "Quedaron $left fallas: la causa sigue presente" else "${m.label} sin fallas"
+        sendScan("Borrar ${m.label}")
     }
 
     // ---------- datos en vivo ----------
@@ -222,6 +339,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         if (liveJob != null || busy != null) return
         liveJob = viewModelScope.launch {
             try {
+                runCatching { uds?.reset() }
                 if (livePids.isEmpty()) {
                     busy = "Preguntando qué datos tiene el auto…"
                     val supported = try { o.supportedPids() } finally { busy = null }

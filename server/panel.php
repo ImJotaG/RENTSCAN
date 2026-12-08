@@ -220,6 +220,8 @@ if ($p === 'autos') {
           <div class="chips">
             <?php if ($n !== null): ?><span class="pill <?= $n ? 'bad' : 'ok' ?>"><?= $n ? "$n fallas" : 'Sin fallas' ?></span><?php endif; ?>
             <?php if ($u && $u['check']): ?><span class="pill bad">Check</span><?php endif; ?>
+            <?php if (!empty($cf['estado'])): ?><span class="pill <?= stripos($cf['estado'], 'alquil') !== false ? 'rent' : '' ?>"><?= e($cf['estado']) ?></span><?php endif; ?>
+            <?php if (!empty($cf['cliente'])): ?><span class="small"><?= e($cf['cliente']) ?></span><?php endif; ?>
             <span class="muted small"><?= e(fecha_corta($a['ultimo'] ?? null)) ?></span>
           </div>
         </div>
@@ -256,7 +258,9 @@ if ($p === 'auto') {
         $filas = [
             'Marca' => $cf['marca'], 'Modelo' => $cf['version'] ?: $cf['modelo'], 'Año' => $cf['anio'], 'Color' => $cf['color'],
             'Combustible' => $cf['combustible'], 'Caja' => $cf['caja'], 'Tracción' => $cf['traccion'],
-            'Km (CarFlow)' => number_format((float)$cf['km'], 0, ',', '.'), 'Oficina' => $cf['oficina'], 'Estado' => $cf['estado'],
+            'Estado' => $cf['estado'], 'Cliente' => $cf['cliente'] ?? '', 'Afectación (contrato)' => $cf['afectacion'] ?? '',
+            'Salida prevista' => $cf['salida_prevista'] ?? '', 'Devolución prevista' => $cf['entrada_prevista'] ?? '',
+            'Km (CarFlow)' => number_format((float)$cf['km'], 0, ',', '.'), 'Oficina' => $cf['oficina'],
             'Motor' => $cf['motor'], 'Padrón' => $cf['padron'] . ' ' . $cf['intendencia'], 'Empresa' => $cf['empresa'],
             'Seguro' => trim($cf['aseguradora'] . ' · ' . $cf['cobertura'], ' ·'), 'Póliza' => trim($cf['poliza'] . ($cf['poliza_vence'] ? ' · vence ' . $cf['poliza_vence'] : '')),
             'GPS' => $cf['gps'], 'Observaciones' => $cf['observaciones'],
@@ -365,7 +369,7 @@ button:hover{filter:brightness(1.06)}button:active{transform:scale(.97)}button.g
 .info{padding:14px 16px;display:flex;flex-direction:column;gap:3px}
 .plate{display:inline-block;align-self:flex-start;font-weight:800;letter-spacing:1px;border:2px solid var(--ink);border-radius:6px;padding:0 8px;font-size:14px}.plate.big{font-size:22px;margin:8px 0}
 .chips{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px}
-.pill{display:inline-block;padding:2px 10px;border-radius:20px;font-size:12px;font-weight:600;background:var(--soft);color:var(--mut)}.pill.ok{background:#e9f8ef;color:var(--ok)}.pill.bad{background:#fdecec;color:var(--bad)}
+.pill{display:inline-block;padding:2px 10px;border-radius:20px;font-size:12px;font-weight:600;background:var(--soft);color:var(--mut)}.pill.ok{background:#e9f8ef;color:var(--ok)}.pill.bad{background:#fdecec;color:var(--bad)}.pill.rent{background:#fff4ec;color:var(--a)}
 .hero{display:grid;grid-template-columns:minmax(260px,460px) 1fr;gap:28px;align-items:center}.pic.big{border-radius:20px}
 @media(max-width:760px){.hero{grid-template-columns:1fr}}
 .kv{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}.kv div{background:var(--soft);border-radius:12px;padding:10px 14px;animation:rise .35s ease both;animation-delay:calc(var(--i,0)*25ms)}

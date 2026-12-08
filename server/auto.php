@@ -21,6 +21,9 @@ echo json_encode([
     'combustible' => $cf['combustible'] ?? null,
     'oficina' => $cf['oficina'] ?? null,
     'estado' => $cf['estado'] ?? null,
+    'cliente' => ($cf['cliente'] ?? '') ?: null,
+    'afectacion' => ($cf['afectacion'] ?? '') ?: null,
+    'devolucion' => ($cf['entrada_prevista'] ?? '') ?: null,
     'foto' => $foto ? url_base() . '/foto.php?m=' . $foto : null,
     'error' => $auto['carflow_error'] ?? null,
 ], JSON_UNESCAPED_UNICODE);

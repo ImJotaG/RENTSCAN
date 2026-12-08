@@ -132,9 +132,14 @@ class CarFlow
     {
         $this->login();
 
-        // 2. Cargar el chasis en el filtro del menú
+        // 2. Pasar el menú a "Vehículos" y cargar el chasis en el filtro
         $menu = $this->pedir('3-menu', 'hmenu', null, 'hlogin');
         if (self::esLogin($menu)) throw new RuntimeException('La sesión de CarFlow se cerró');
+        $f = self::campos($menu);
+        $f['_EventName'] = 'EVEHICULOS.CLICK.';
+        $f['_EventGridId'] = '';
+        $f['_EventRowId'] = '';
+        $menu = $this->pedir('3b-vehiculos', 'hmenu', $f, 'hmenu');
         $f = self::campos($menu);
         $f['_VEHCHASIS'] = $vin;
         $f['_EventName'] = 'E_CIUCODCOMBO.CLICK.';
@@ -144,18 +149,47 @@ class CarFlow
 
         // 3. Lista de vehículos filtrada: sacar el código interno
         $lista = $this->pedir('5-lista', 'hselveh2', null, 'hmenu');
-        if (!preg_match_all('/levanto\((\d+)\)/', $lista, $m)) return null;
-        $codigos = array_values(array_unique($m[1]));
+        $filas = self::filasLista($lista);
+        if (!$filas) return null;
+        $codigos = array_keys($filas);
 
         // 4. Abrir la ficha y confirmar que el chasis coincide
         foreach (array_slice($codigos, 0, 3) as $cod) {
             $ficha = $this->pedir('6-ficha', 'hinsveh?' . $cod, null, 'hselveh2');
             $c = self::campos($ficha);
             if (strtoupper(trim($c['_VEHCHASIS'] ?? '')) === $vin) {
-                return self::leerFicha($ficha, $c);
+                return self::leerFicha($ficha, $c) + $filas[$cod];
             }
         }
         throw new RuntimeException('CarFlow devolvió vehículos, pero ninguno con ese chasis (el filtro no se aplicó)');
+    }
+
+    /**
+     * Filas de la lista de vehículos (hselveh2): por cada código interno, su situación actual.
+     * Si está alquilado trae el cliente, el número de afectación y la fecha de entrada prevista.
+     */
+    public static function filasLista(string $html): array
+    {
+        $out = [];
+        if (!preg_match_all('/<tr class="Grid(?:Odd|Even)".*?<\/tr>/s', $html, $rows)) return $out;
+        foreach ($rows[0] as $r) {
+            $v = [];
+            if (preg_match_all('/<input type="hidden" name="_([A-Z0-9]+)_\d+" value="([^"]*)"/', $r, $m, PREG_SET_ORDER)) {
+                foreach ($m as $x) $v[$x[1]] = trim(html_entity_decode($x[2], ENT_QUOTES, 'UTF-8'));
+            }
+            $cod = $v['VEHCOD'] ?? (preg_match('/levanto\((\d+)\)/', $r, $l) ? $l[1] : null);
+            if (!$cod) continue;
+            $afe = $v['AFEID'] ?? '';
+            $out[$cod] = [
+                'cliente' => $v['AFENOMBRE'] ?? '',
+                'afectacion' => ($afe !== '' && $afe !== '0') ? $afe : '',
+                'salida_prevista' => self::fecha($v['AFEFECSAL'] ?? ''),
+                'entrada_prevista' => self::fecha($v['AFEFECENT'] ?? ''),
+                'oficina_codigo' => $v['OFICIN1'] ?? '',
+                'ubicacion' => $v['VEHLUGACTUAL1'] ?? '',
+            ];
+        }
+        return $out;
     }
 
     private static function fecha(string $s): string

@@ -20,7 +20,11 @@ data class AutoInfo(
     val km: Int?,
     val combustible: String?,
     val fotoUrl: String?,
-    val error: String?
+    val error: String?,
+    val estado: String? = null,       // "Libres", "Alquilados"…
+    val cliente: String? = null,
+    val afectacion: String? = null,   // número de afectación (contrato)
+    val devolucion: String? = null    // fecha de entrada prevista
 )
 
 /** Comunicación con el panel en el hosting (auto.php, escaneo.php). */
@@ -43,7 +47,8 @@ object Server {
             val j = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
             AutoInfo(
                 j.str("marca"), j.str("modelo"), j.str("anio"), j.str("matricula"), j.str("color"),
-                if (j.isNull("km")) null else j.optInt("km"), j.str("combustible"), j.str("foto"), j.str("error")
+                if (j.isNull("km")) null else j.optInt("km"), j.str("combustible"), j.str("foto"), j.str("error"),
+                j.str("estado"), j.str("cliente"), j.str("afectacion"), j.str("devolucion")
             )
         }.getOrNull()
     }

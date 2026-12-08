@@ -233,6 +233,18 @@ private fun VehicleCard(vm: ScanViewModel, modifier: Modifier) {
         Text(vm.vin?.let { "VIN $it" } ?: "VIN no informado", color = C.Muted, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
         val detail = listOfNotNull(info?.anio, info?.color?.lowercase()?.replaceFirstChar { it.uppercase() }, info?.km?.let { "%,d km".format(it).replace(',', '.') }, info?.combustible?.lowercase()?.replaceFirstChar { it.uppercase() })
         if (detail.isNotEmpty()) Text(detail.joinToString(" · "), color = C.Muted, fontSize = 13.sp)
+        AnimatedVisibility(info?.estado != null, enter = expandVertically() + fadeIn()) {
+            val rented = info?.estado?.contains("alquil", ignoreCase = true) == true
+            Column(
+                Modifier.padding(top = 10.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                    .background(if (rented) Color(0xFFFFF4EC) else Color(0xFFE9F8EF)).padding(12.dp)
+            ) {
+                Text(info?.estado ?: "", fontWeight = FontWeight.Bold, color = if (rented) C.Accent else C.Ok)
+                info?.cliente?.let { Text(it, fontWeight = FontWeight.SemiBold) }
+                val extra = listOfNotNull(info?.afectacion?.let { "Afectación $it" }, info?.devolucion?.let { "vuelve $it" })
+                if (extra.isNotEmpty()) Text(extra.joinToString(" · "), color = C.Muted, fontSize = 13.sp)
+            }
+        }
         val h = if (wide) 170.dp else 120.dp
         AnimatedContent(vm.carPhoto, label = "foto", transitionSpec = { fadeIn(tween(500)) togetherWith fadeOut(tween(200)) }) { photo ->
             if (photo != null) {
@@ -268,13 +280,18 @@ private fun Tabs(vm: ScanViewModel) {
         TabRow(selectedTabIndex = vm.tab, containerColor = Color.White, contentColor = C.Accent) {
             Tab(selected = vm.tab == 0, onClick = { vm.tab = 0 }, text = { Text("Fallas") })
             Tab(selected = vm.tab == 1, onClick = { vm.tab = 1 }, text = { Text("En vivo") })
+            Tab(selected = vm.tab == 2, onClick = { vm.tab = 2; vm.openModulesTab() }, text = { Text("Airbag y módulos") })
         }
         Spacer(Modifier.height(20.dp))
         AnimatedContent(vm.tab, label = "tab", transitionSpec = {
             val dir = if (targetState > initialState) 1 else -1
             (slideInHorizontally(tween(260)) { dir * it / 6 } + fadeIn(tween(260))) togetherWith fadeOut(tween(120))
         }) { t ->
-            if (t == 0) FaultsScreen(vm) else LiveScreen(vm)
+            when (t) {
+                0 -> FaultsScreen(vm)
+                1 -> LiveScreen(vm)
+                else -> ModulesScreen(vm)
+            }
         }
     }
 }
@@ -332,6 +349,111 @@ private fun StatusChip(label: String, value: String, color: Color?) {
         Text(label, color = C.Muted, fontSize = 12.sp)
         AnimatedContent(value, label = "chip") { v ->
             Text(v, fontWeight = FontWeight.SemiBold, color = color ?: C.Ink)
+        }
+    }
+}
+
+// ---------------------------------------------------------------- módulos
+
+@Composable
+private fun ModulesScreen(vm: ScanViewModel) {
+    var toClear by remember { mutableStateOf<com.imjotag.rentscan.uds.UdsService.Module?>(null) }
+    Column {
+        Text(
+            if (vm.modules.isEmpty()) "El airbag, ABS y carrocería tienen su propio módulo. La primera vez con un modelo hay que buscarlos (1 a 2 minutos)."
+            else "${vm.modules.size} módulos de este modelo.",
+            color = C.Muted
+        )
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(onClick = { vm.discoverModules() }, enabled = vm.busy == null) {
+                Text(if (vm.modules.isEmpty()) "Buscar módulos" else "Buscar de nuevo")
+            }
+            OutlinedButton(onClick = { vm.readAllModules() }, enabled = vm.modules.isNotEmpty() && vm.busy == null) { Text("Leer todos") }
+        }
+        vm.scanProgress?.let { p ->
+            val anim by animateFloatAsState(p, tween(300), label = "scan")
+            Spacer(Modifier.height(12.dp))
+            LinearProgressIndicator(progress = { anim }, modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)), color = C.Accent, trackColor = C.Soft)
+        }
+        Spacer(Modifier.height(16.dp))
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(vm.modules, key = { it.requestId }) { m ->
+                ModuleCard(vm, m, Modifier.animateItem()) { toClear = m }
+            }
+        }
+    }
+    toClear?.let { m ->
+        val airbag = vm.moduleDtcs[m.requestId].orEmpty().any { Dtc.looksLikeAirbag(it.code) } ||
+            m.label.contains("airbag", true) || m.label.contains("srs", true)
+        AlertDialog(
+            onDismissRequest = { toClear = null },
+            title = { Text("Borrar fallas de ${m.label}") },
+            text = {
+                Text(
+                    if (airbag) "Es el módulo de airbag. Si la falla es real, borrarla apaga la luz pero el airbag puede seguir sin funcionar. Borrar solo después de revisar la causa."
+                    else "Si la causa sigue presente, la falla vuelve a aparecer."
+                )
+            },
+            confirmButton = { Button(onClick = { toClear = null; vm.clearModule(m) }) { Text("Borrar") } },
+            dismissButton = { TextButton(onClick = { toClear = null }) { Text("Cancelar") } },
+            containerColor = Color.White
+        )
+    }
+}
+
+@Composable
+private fun ModuleCard(vm: ScanViewModel, m: com.imjotag.rentscan.uds.UdsService.Module, modifier: Modifier, onClear: () -> Unit) {
+    val dtcs = vm.moduleDtcs[m.requestId]
+    val err = vm.moduleErrors[m.requestId]
+    val dot = when {
+        err != null -> C.Muted
+        dtcs == null -> C.Line
+        dtcs.isEmpty() -> C.Ok
+        else -> C.Bad
+    }
+    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.dp, C.Line, RoundedCornerShape(14.dp))) {
+        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(12.dp).clip(RoundedCornerShape(50)).background(dot))
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(m.label, fontWeight = FontWeight.SemiBold)
+                Text(
+                    listOf(m.requestId, m.partNumber).filter { it.isNotBlank() }.joinToString(" · "),
+                    color = C.Muted, fontSize = 12.sp, fontFamily = FontFamily.Monospace
+                )
+            }
+            Text(
+                when {
+                    err != null -> "Sin acceso"
+                    dtcs == null -> "Sin leer"
+                    dtcs.isEmpty() -> "OK"
+                    else -> "${dtcs.size} fallas"
+                },
+                color = if (!dtcs.isNullOrEmpty()) C.Bad else C.Muted, fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.width(8.dp))
+            TextButton(onClick = onClear, enabled = !dtcs.isNullOrEmpty() && vm.busy == null) { Text("Borrar") }
+        }
+        AnimatedVisibility(err != null || !dtcs.isNullOrEmpty()) {
+            Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                err?.let { Text(it, color = C.Muted, fontSize = 13.sp) }
+                dtcs?.forEach { d ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(d.code, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, modifier = Modifier.width(120.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(d.description ?: "Sin descripción", color = if (d.description == null) C.Muted else C.Ink)
+                            Text(
+                                buildString {
+                                    append(d.system)
+                                    if (d.activeNow == true) append(" · presente ahora") else if (d.status != null) append(" · histórica")
+                                },
+                                color = C.Muted, fontSize = 12.sp
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
