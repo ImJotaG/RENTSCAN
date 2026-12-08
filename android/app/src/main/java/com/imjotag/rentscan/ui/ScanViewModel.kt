@@ -13,6 +13,7 @@ import androidx.lifecycle.viewModelScope
 import com.imjotag.rentscan.bt.ElmConnection
 import com.imjotag.rentscan.obd.Dtc
 import com.imjotag.rentscan.obd.ObdService
+import com.imjotag.rentscan.net.Uploader
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -34,17 +35,47 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
 
     val log: List<String> get() = elm?.log?.toList() ?: emptyList()
 
-    private fun task(label: String, block: suspend () -> Unit) {
+    var lastUpload by mutableStateOf<String?>(null); private set
+
+    // Clave del servidor: se carga una vez en la pantalla Registro (igual a server/config.php)
+    private val prefs = app.getSharedPreferences("rentscan", android.content.Context.MODE_PRIVATE)
+    var serverKey by mutableStateOf(prefs.getString("key", "") ?: "")
+        private set
+
+    fun saveKey(k: String) {
+        serverKey = k.trim()
+        prefs.edit().putString("key", serverKey).apply()
+        message = "Clave guardada"
+    }
+
+    /** Ejecuta una acción y al terminar sube el registro al hosting (si hay internet). */
+    private fun task(label: String, action: String, block: suspend () -> Unit) {
         if (busy != null) return
         viewModelScope.launch {
             busy = label
+            var result = "OK"
             try {
                 block()
             } catch (e: Exception) {
+                result = "ERROR: " + (e.message ?: e.javaClass.simpleName)
                 message = e.message ?: e.javaClass.simpleName
             } finally {
                 busy = null
             }
+            upload("$action · $result")
+        }
+    }
+
+    private suspend fun upload(action: String) {
+        if (serverKey.isBlank()) { lastUpload = "Falta cargar la clave del servidor"; return }
+        val id = Uploader.sendLog(serverKey, action, log)
+        lastUpload = if (id != null) "Registro enviado" else "No se pudo enviar el registro (¿sin internet o clave mal?)"
+    }
+
+    fun sendLogNow() {
+        viewModelScope.launch {
+            upload("Envío manual")
+            message = lastUpload
         }
     }
 
@@ -56,7 +87,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     @SuppressLint("MissingPermission")
-    fun connect(device: BluetoothDevice) = task("Conectando con ${device.name}…") {
+    fun connect(device: BluetoothDevice) = task("Conectando con ${device.name}…", "Conectar") {
         disconnect()
         val c = ElmConnection(device)
         elm = c
@@ -78,14 +109,14 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         connected = false
     }
 
-    fun read() = task("Leyendo fallas…") {
+    fun read() = task("Leyendo fallas…", "Leer fallas") {
         val o = obd ?: return@task
         val list = o.readAll()
         dtcs.clear(); dtcs.addAll(list)
         readOnce = true
     }
 
-    fun clear() = task("Borrando fallas…") {
+    fun clear() = task("Borrando fallas…", "Borrar fallas") {
         val o = obd ?: return@task
         if (o.clear()) {
             delay(1500)

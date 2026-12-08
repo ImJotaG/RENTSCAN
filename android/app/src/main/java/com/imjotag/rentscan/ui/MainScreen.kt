@@ -191,12 +191,26 @@ private fun DtcRow(d: Dtc, modifier: Modifier = Modifier) {
 private fun LogScreen(vm: ScanViewModel) {
     val ctx = LocalContext.current
     Column {
-        Title("Registro", "Lo que se mandó y recibió del ELM. Compartilo para pasarlo al chat.")
-        Button(onClick = {
+        Title("Registro", "Se envía solo al hosting después de cada acción. Ver en imjotag.com/rentscan/ver.php")
+        var key by remember { mutableStateOf(vm.serverKey) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = key, onValueChange = { key = it }, singleLine = true,
+                label = { Text("Clave del servidor") }, modifier = Modifier.width(360.dp)
+            )
+            Spacer(Modifier.width(12.dp))
+            OutlinedButton(onClick = { vm.saveKey(key) }) { Text("Guardar clave") }
+        }
+        vm.lastUpload?.let { Text(it, color = C.Muted, fontSize = 13.sp) }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Button(onClick = { vm.sendLogNow() }) { Text("Enviar ahora") }
+        OutlinedButton(onClick = {
             val text = "RentScan ${BuildConfig.VERSION_NAME}\n" + vm.log.joinToString("\n")
             val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
             ctx.startActivity(Intent.createChooser(send, "Compartir registro"))
-        }) { Text("Compartir registro") }
+        }) { Text("Compartir") }
+        }
         Spacer(Modifier.height(12.dp))
         SelectionContainer {
             LazyColumn(
