@@ -161,6 +161,51 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         flash('Escaneo borrado');
         ir('?p=sinvin');
     }
+    if ($do === 'launcher') {
+        $c = launcher_config();
+        $pin = preg_replace('/\D/', '', (string)($_POST['pin'] ?? ''));
+        if (strlen($pin) >= 4) $c['pin'] = substr($pin, 0, 8);
+        $tiles = [];
+        foreach ((array)($_POST['t'] ?? []) as $i => $t) {
+            if (trim((string)($t['titulo'] ?? '')) === '' || !empty($t['quitar'])) continue;
+            $tiles[] = [
+                'id' => modelo_slug((string)($t['id'] ?? '') ?: (string)$t['titulo']) ?: 'boton' . $i,
+                'titulo' => substr(trim((string)$t['titulo']), 0, 30),
+                'subtitulo' => substr(trim((string)($t['subtitulo'] ?? '')), 0, 60),
+                'tipo' => in_array($t['tipo'] ?? '', ['app', 'web', 'camara'], true) ? $t['tipo'] : 'web',
+                'destino' => substr(trim((string)($t['destino'] ?? '')), 0, 300),
+                'video' => basename((string)($t['video'] ?? '')),
+            ];
+        }
+        $c['tiles'] = $tiles;
+        guardar_json(LAUNCHER_FILE, $c);
+        flash('Launcher guardado. La tablet lo toma al volver al inicio.');
+        ir('?p=launcher');
+    }
+    // Video de un botón, subido en partes de 1 MB (así no choca con el límite de subida del hosting)
+    if ($do === 'video_parte') {
+        header('Content-Type: application/json');
+        $id = modelo_slug((string)$_POST['id']);
+        $n = (int)$_POST['n']; $total = (int)$_POST['total'];
+        $ext = strtolower((string)$_POST['ext']) === 'webm' ? 'webm' : 'mp4';
+        if ($id === '' || $total < 1 || $total > 300) exit('{"ok":false}');
+        if (!is_dir(VIDEOS_DIR)) mkdir(VIDEOS_DIR, 0750, true);
+        $tmp = VIDEOS_DIR . "/_subiendo-$id";
+        file_put_contents($tmp, file_get_contents($_FILES['parte']['tmp_name']), $n === 0 ? 0 : FILE_APPEND);
+        if ($n < $total - 1) exit('{"ok":true}');
+        $name = $id . '-' . date('YmdHis') . '.' . $ext;
+        rename($tmp, VIDEOS_DIR . '/' . $name);
+        $c = launcher_config();
+        foreach ($c['tiles'] as &$t) {
+            if ($t['id'] === $id) {
+                if (!empty($t['video'])) @unlink(VIDEOS_DIR . '/' . basename($t['video']));
+                $t['video'] = $name;
+            }
+        }
+        unset($t);
+        guardar_json(LAUNCHER_FILE, $c);
+        exit(json_encode(['ok' => true, 'video' => $name]));
+    }
     if ($do === 'salir') { session_destroy(); ir(''); }
 }
 
@@ -294,7 +339,7 @@ function cabeza(string $titulo, string $activo): void
 {
     $sinvin = 0;
     foreach (archivos_sin_vin() as $f) $sinvin += count(leer_json($f)['escaneos'] ?? []);
-    $nav = ['autos' => 'Autos', 'sinvin' => 'Sin vincular' . ($sinvin ? " ($sinvin)" : ''), 'modelos' => 'Modelos', 'marcas' => 'Marcas', 'importar' => 'Importar flota', 'ajustes' => 'Ajustes'];
+    $nav = ['autos' => 'Autos', 'sinvin' => 'Sin vincular' . ($sinvin ? " ($sinvin)" : ''), 'modelos' => 'Modelos', 'marcas' => 'Marcas', 'importar' => 'Importar flota', 'launcher' => 'Launcher', 'ajustes' => 'Ajustes'];
     ?><!DOCTYPE html>
 <html lang="es"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -537,6 +582,65 @@ if ($p === 'modelos') {
     exit;
 }
 
+// ---------- launcher de la tablet
+if ($p === 'launcher') {
+    $c = launcher_config();
+    $tiles = $c['tiles'];
+    while (count($tiles) < 6) $tiles[] = ['id' => '', 'titulo' => '', 'subtitulo' => '', 'tipo' => 'web', 'destino' => '', 'video' => ''];
+    cabeza('Launcher de la tablet', 'launcher');
+    ?>
+    <p class="muted">Los botones de la pantalla de inicio. Para una app instalada, el destino es su paquete (RentScan: <span class="mono">com.imjotag.rentscan</span>). Para una página, el link completo. Dejá el nombre vacío para no mostrar el botón.</p>
+    <form method="post" class="card form" style="max-width:none">
+      <input type="hidden" name="csrf" value="<?= csrf() ?>">
+      <label style="max-width:220px">PIN para "Otras apps"<input name="pin" value="<?= e($c['pin']) ?>" inputmode="numeric" maxlength="8"></label>
+      <div class="tiles">
+      <?php foreach ($tiles as $i => $t): ?>
+        <div class="tile" style="--i:<?= $i ?>">
+          <input type="hidden" name="t[<?= $i ?>][id]" value="<?= e($t['id']) ?>">
+          <input type="hidden" name="t[<?= $i ?>][video]" value="<?= e($t['video']) ?>">
+          <div class="prev"><?php if ($t['video'] && is_file(VIDEOS_DIR . '/' . $t['video'])): ?><video src="video.php?v=<?= e(rawurlencode($t['video'])) ?>" autoplay muted loop playsinline></video><?php else: ?><span class="muted small">Sin video</span><?php endif; ?></div>
+          <label>Nombre<input name="t[<?= $i ?>][titulo]" value="<?= e($t['titulo']) ?>" placeholder="Ej: RentWork"></label>
+          <label>Texto chico<input name="t[<?= $i ?>][subtitulo]" value="<?= e($t['subtitulo']) ?>"></label>
+          <label>Abre
+            <select name="t[<?= $i ?>][tipo]">
+              <?php foreach (['web' => 'Una página web', 'app' => 'Una app instalada', 'camara' => 'La cámara'] as $k => $v): ?>
+                <option value="<?= $k ?>" <?= $t['tipo'] === $k ? 'selected' : '' ?>><?= $v ?></option>
+              <?php endforeach; ?>
+            </select></label>
+          <label>Link o paquete<input name="t[<?= $i ?>][destino]" value="<?= e($t['destino']) ?>" placeholder="https://… o com.empresa.app"></label>
+          <?php if ($t['id'] !== ''): ?>
+            <label class="file"><input type="file" accept="video/mp4,video/webm" onchange="subirVideo(this, '<?= e($t['id']) ?>')"><span><?= $t['video'] ? 'Cambiar video' : 'Subir video' ?></span></label>
+            <span class="muted small vprog"></span>
+            <label class="small"><input type="checkbox" name="t[<?= $i ?>][quitar]" value="1" style="display:inline;width:auto"> Quitar botón</label>
+          <?php else: ?><span class="muted small">Guardá para poder subirle video</span><?php endif; ?>
+        </div>
+      <?php endforeach; ?>
+      </div>
+      <button name="do" value="launcher">Guardar</button>
+    </form>
+    <script>
+    async function subirVideo(input, id) {
+      const f = input.files[0]; if (!f) return;
+      const prog = input.closest('.tile').querySelector('.vprog');
+      const parte = 1024 * 1024, total = Math.ceil(f.size / parte);
+      const ext = /\.webm$/i.test(f.name) ? 'webm' : 'mp4';
+      for (let n = 0; n < total; n++) {
+        const fd = new FormData();
+        fd.append('csrf', '<?= csrf() ?>'); fd.append('do', 'video_parte'); fd.append('id', id);
+        fd.append('n', n); fd.append('total', total); fd.append('ext', ext);
+        fd.append('parte', f.slice(n * parte, (n + 1) * parte), 'parte');
+        const r = await (await fetch('panel.php', { method: 'POST', body: fd })).json();
+        if (!r.ok) { prog.textContent = 'Error al subir'; return; }
+        prog.textContent = 'Subiendo ' + Math.round(100 * (n + 1) / total) + '%';
+      }
+      prog.textContent = 'Listo';
+      setTimeout(() => location.reload(), 600);
+    }
+    </script>
+    <?php pie();
+    exit;
+}
+
 // ---------- escaneos sin VIN
 if ($p === 'sinvin') {
     cabeza('Escaneos sin vincular', 'sinvin');
@@ -712,6 +816,11 @@ button:hover{filter:brightness(1.06)}button:active{transform:scale(.97)}button.g
 .two{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}@media(max-width:700px){.two{grid-template-columns:1fr}}
 .flash{background:#fff4ec;border:1px solid #fbd3b8;color:#9a3f0b;padding:12px 16px;border-radius:12px;margin-bottom:18px;animation:rise .3s ease both}
 .err{color:var(--bad)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px;margin:6px 0 18px}
+.tile{border:1px solid var(--line);border-radius:16px;padding:14px;animation:rise .35s ease both;animation-delay:calc(var(--i,0)*40ms)}
+.tile .prev{aspect-ratio:16/9;border-radius:12px;background:var(--soft);display:flex;align-items:center;justify-content:center;overflow:hidden;margin-bottom:10px}
+.tile video{width:100%;height:100%;object-fit:cover}
+select{display:block;width:100%;margin-top:4px;padding:11px 13px;border:1px solid var(--line);border-radius:10px;font:inherit;background:#fff}
 .sv{display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:14px 16px}
 .lote{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin-bottom:20px}.lote .res{flex-basis:100%;list-style:none;margin:0;padding:0}
 .lote li{padding:6px 0;border-top:1px solid var(--line);animation:rise .3s ease both}.lote li.ok span{color:var(--ok)}.lote li.bad span{color:var(--bad)}

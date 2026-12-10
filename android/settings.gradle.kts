@@ -14,3 +14,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "RentScan"
 include(":app")
+include(":launcher")

@@ -6,6 +6,8 @@ const STORAGE = __DIR__ . '/storage';
 const AUTOS_DIR = STORAGE . '/autos';     // un JSON por VIN
 const FOTOS_DIR = STORAGE . '/fotos';     // una foto por modelo
 const LOGOS_DIR = STORAGE . '/logos';     // un logo por marca (PNG)
+const VIDEOS_DIR = STORAGE . '/videos';   // videos de los botones del launcher
+const LAUNCHER_FILE = STORAGE . '/launcher.json';
 const AJUSTES_FILE = STORAGE . '/ajustes.json';
 
 function e($s): string
@@ -105,7 +107,10 @@ function foto_de(array $auto): ?string
 /** URL pública de la foto (foto.php la sirve sin clave: son fotos de modelos, no datos). */
 function url_base(): string
 {
-    $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+    // Siempre https en el hosting (Android no deja bajar por http); http solo en pruebas locales
+    $host = $_SERVER['HTTP_HOST'] ?? 'localhost';
+    $local = preg_match('/^(localhost|127\.|\[::1\])/', $host);
+    $https = $local ? 'http' : 'https';
     $dir = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'])), '/');
     return $https . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost') . $dir;
 }
@@ -132,4 +137,18 @@ function vin_por_matricula(string $mat): ?string
 function archivos_sin_vin(): array
 {
     return glob(AUTOS_DIR . '/SIN-VIN-*.json') ?: [];
+}
+
+/** Botones del launcher. Si nunca se guardó, los de fábrica (iguales a los de la app). */
+function launcher_config(): array
+{
+    $def = ['pin' => '1234', 'tiles' => [
+        ['id' => 'escanear', 'titulo' => 'Escanear', 'subtitulo' => 'Fallas, airbag y datos en vivo', 'tipo' => 'app', 'destino' => 'com.imjotag.rentscan', 'video' => ''],
+        ['id' => 'rentwork', 'titulo' => 'RentWork', 'subtitulo' => 'Reportes y taller', 'tipo' => 'web', 'destino' => '', 'video' => ''],
+        ['id' => 'danios', 'titulo' => 'Fotos de daños', 'subtitulo' => 'Revisión del auto', 'tipo' => 'web', 'destino' => '', 'video' => ''],
+        ['id' => 'camara', 'titulo' => 'Cámara', 'subtitulo' => 'Sacar una foto', 'tipo' => 'camara', 'destino' => '', 'video' => ''],
+    ]];
+    $c = leer_json(LAUNCHER_FILE, $def);
+    if (empty($c['tiles'])) $c['tiles'] = $def['tiles'];
+    return $c + $def;
 }

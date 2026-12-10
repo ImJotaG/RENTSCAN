@@ -53,7 +53,9 @@ jobs:
         run: gradle -p android assembleRelease --no-daemon
 
       - name: Renombrar
-        run: cp android/app/build/outputs/apk/release/app-release.apk RentScan.apk
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk RentScan.apk
+          cp android/launcher/build/outputs/apk/release/launcher-release.apk Inicio.apk
 
       - name: Publicar en Releases
         uses: softprops/action-gh-release@v2
@@ -61,4 +63,6 @@ jobs:
           tag_name: v0.1.${{ github.run_number }}
           name: RentScan 0.1.${{ github.run_number }}
           body: ${{ github.event.head_commit.message }}
-          files: RentScan.apk
+          files: |
+            RentScan.apk
+            Inicio.apk

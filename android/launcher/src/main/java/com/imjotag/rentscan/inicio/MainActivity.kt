@@ -1,0 +1,121 @@
+package com.imjotag.rentscan.inicio
+
+import android.content.Intent
+import android.content.IntentFilter
+import android.net.Uri
+import android.os.BatteryManager
+import android.os.Bundle
+import android.provider.MediaStore
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+
+    var config by mutableStateOf<LauncherConfig?>(null)
+    var update by mutableStateOf<Updater.Release?>(null)
+    var battery by mutableIntStateOf(-1)
+    var charging by mutableStateOf(false)
+    /** Cambia cada vez que se vuelve al inicio: dispara de nuevo las animaciones de entrada. */
+    var returns by mutableIntStateOf(0)
+
+    private val updater by lazy { Updater(this) }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        config = Config.cached(this)
+        // En la pantalla de inicio "atrás" no hace nada
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {}
+        })
+        setContent { InicioTheme { HomeScreen(this) } }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        returns++
+        readBattery()
+        lifecycleScope.launch {
+            Config.fetch(this@MainActivity)?.let { config = it }
+            update = runCatching { updater.check() }.getOrNull()
+        }
+    }
+
+    private fun readBattery() {
+        val i = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return
+        val level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+        battery = if (level >= 0) level * 100 / scale else -1
+        val st = i.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+        charging = st == BatteryManager.BATTERY_STATUS_CHARGING || st == BatteryManager.BATTERY_STATUS_FULL
+    }
+
+    fun refreshBattery() = readBattery()
+
+    /** Abre lo que corresponde a cada botón. */
+    fun open(t: Tile) {
+        val intent: Intent? = when (t.tipo) {
+            "app" -> packageManager.getLaunchIntentForPackage(t.destino)
+            "web" -> if (t.destino.isBlank()) null else Intent(Intent.ACTION_VIEW, Uri.parse(t.destino))
+            "camara" -> Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
+            else -> null
+        }
+        if (intent == null) {
+            val why = when {
+                t.tipo == "web" && t.destino.isBlank() -> "Falta cargar el link de ${t.titulo} en el panel"
+                t.tipo == "app" -> "${t.titulo} no está instalada"
+                else -> "No se pudo abrir ${t.titulo}"
+            }
+            Toast.makeText(this, why, Toast.LENGTH_LONG).show()
+            return
+        }
+        runCatching { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            .onFailure { Toast.makeText(this, "No se pudo abrir ${t.titulo}", Toast.LENGTH_LONG).show() }
+    }
+
+    fun openApp(pkg: String) {
+        packageManager.getLaunchIntentForPackage(pkg)?.let { startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    }
+
+    fun openAndroidSettings() {
+        startActivity(Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    fun installUpdate(onProgress: (Float) -> Unit, onDone: () -> Unit) {
+        val r = update ?: return
+        if (!updater.canInstall()) {
+            Toast.makeText(this, "Activá 'Permitir de esta fuente' y volvé a tocar Actualizar", Toast.LENGTH_LONG).show()
+            updater.openInstallPermission()
+            onDone()
+            return
+        }
+        lifecycleScope.launch {
+            try {
+                updater.downloadAndInstall(r, onProgress)
+            } catch (e: Exception) {
+                Toast.makeText(this@MainActivity, "No se pudo descargar: ${e.message}", Toast.LENGTH_LONG).show()
+            } finally {
+                onDone()
+            }
+        }
+    }
+
+    /** Apps instaladas que se pueden abrir (para "Otras apps", detrás del PIN). */
+    fun installedApps(): List<Pair<String, String>> {
+        val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        return packageManager.queryIntentActivities(i, 0)
+            .map { it.loadLabel(packageManager).toString() to it.activityInfo.packageName }
+            .filter { it.second != packageName }
+            .distinctBy { it.second }
+            .sortedBy { it.first.lowercase() }
+    }
+}
