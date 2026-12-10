@@ -27,6 +27,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -63,20 +64,61 @@ fun InicioTheme(content: @Composable () -> Unit) {
 @Composable
 fun HomeScreen(act: MainActivity) {
     val cfg = act.config ?: Config.default
+    var playing by remember { mutableStateOf<Pair<Tile, File>?>(null) }  // botón tocado y su video
     var askPin by remember { mutableStateOf(false) }
     var showApps by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
 
-    // Al volver al inicio se esconde "Otras apps"
-    LaunchedEffect(act.returns) { showApps = false }
+    // Al volver al inicio: sin video, botones de nuevo y "Otras apps" cerrado
+    LaunchedEffect(act.returns) { playing = null; showApps = false }
+    // Dejar los videos y fotos bajados de antemano, así al tocar arrancan al instante
+    LaunchedEffect(cfg) { cfg.tiles.forEach { t -> t.video?.let { Config.localVideo(ctx, it) }; t.foto?.let { Config.localVideo(ctx, it) } } }
+
+    fun tap(t: Tile) {
+        val v = Config.cachedVideo(ctx, t.video)
+        if (v == null) act.open(t) else playing = t to v
+    }
 
     Box(Modifier.fillMaxSize().background(Color.White)) {
-        HeroBackground()
-        Column(Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 18.dp)) {
-            TopBar(act, onMore = { askPin = true })
-            Spacer(Modifier.weight(1f))
-            act.update?.let { UpdateCard(act, it) }
-            Spacer(Modifier.height(14.dp))
-            Tiles(cfg.tiles) { act.open(it) }
+        // Fondo: la foto del auto; al tocar un botón se convierte en su video
+        Image(painterResource(R.drawable.hero), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        playing?.let { (t, f) ->
+            var firstFrame by remember(t) { mutableStateOf(false) }
+            var opened by remember(t) { mutableStateOf(false) }
+            val go = { if (!opened) { opened = true; act.open(t) } }
+            PlayOnceVideo(f, Modifier.fillMaxSize(), onFirstFrame = { firstFrame = true }, onEnd = go)
+            // hasta el primer cuadro se sigue viendo la foto (sin pantalla negra)
+            if (!firstFrame) Image(painterResource(R.drawable.hero), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            // tocar durante el video: abre ya
+            Box(Modifier.fillMaxSize().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { go() })
+            // por si el video no termina nunca
+            LaunchedEffect(t) { delay(20_000); go() }
+        }
+
+        AnimatedVisibility(
+            playing == null,
+            enter = fadeIn(tween(250)),
+            exit = fadeOut(tween(350)) + slideOutVertically(tween(450)) { it / 3 }
+        ) {
+            Box(Modifier.fillMaxSize()) {
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(
+                            0f to Color.Black.copy(alpha = 0.45f),
+                            0.25f to Color.Transparent,
+                            0.55f to Color.Transparent,
+                            1f to Color.White.copy(alpha = 0.92f)
+                        )
+                    )
+                )
+                Column(Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 18.dp)) {
+                    TopBar(act, onMore = { askPin = true })
+                    Spacer(Modifier.weight(1f))
+                    act.update?.let { UpdateCard(act, it) }
+                    Spacer(Modifier.height(14.dp))
+                    Tiles(cfg.tiles) { tap(it) }
+                }
+            }
         }
 
         AnimatedVisibility(showApps, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
@@ -85,32 +127,6 @@ fun HomeScreen(act: MainActivity) {
     }
 
     if (askPin) PinDialog(cfg.pin, onOk = { askPin = false; showApps = true }, onCancel = { askPin = false })
-}
-
-// ---------------------------------------------------------------- fondo
-
-/** La imagen del auto en la ruta con un zoom lento, como si avanzara. */
-@Composable
-private fun HeroBackground() {
-    val t = rememberInfiniteTransition(label = "hero")
-    val zoom by t.animateFloat(1.0f, 1.12f, infiniteRepeatable(tween(16000, easing = LinearEasing), RepeatMode.Reverse), label = "z")
-    val pan by t.animateFloat(-12f, 12f, infiniteRepeatable(tween(11000, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "p")
-    Image(
-        painterResource(R.drawable.hero), null,
-        contentScale = ContentScale.Crop,
-        modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = pan * density }
-    )
-    // oscuro arriba (para leer la hora) y blanco abajo (para los botones)
-    Box(
-        Modifier.fillMaxSize().background(
-            Brush.verticalGradient(
-                0f to Color.Black.copy(alpha = 0.45f),
-                0.25f to Color.Transparent,
-                0.55f to Color.Transparent,
-                1f to Color.White.copy(alpha = 0.92f)
-            )
-        )
-    )
 }
 
 // ---------------------------------------------------------------- barra superior
@@ -171,13 +187,10 @@ private fun Tiles(tiles: List<Tile>, onOpen: (Tile) -> Unit) {
             maxWidth >= 600.dp -> minOf(tiles.size, 2).coerceAtLeast(1)
             else -> 1
         }
-        val rows = tiles.chunked(cols)
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            rows.forEach { row ->
+            tiles.chunked(cols).forEach { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    row.forEach { t ->
-                        TileCard(t, Modifier.weight(1f)) { onOpen(t) }
-                    }
+                    row.forEach { t -> TileCard(t, Modifier.weight(1f)) { onOpen(t) } }
                     repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
@@ -193,11 +206,15 @@ private fun iconFor(t: Tile): ImageVector = when {
     else -> Icons.Outlined.Language
 }
 
+/** Botón = foto (la del panel; si no tiene, la del auto) con su nombre. */
 @Composable
 private fun TileCard(t: Tile, modifier: Modifier, onClick: () -> Unit) {
+    val ctx = LocalContext.current
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
     val press by animateFloatAsState(if (pressed) 0.95f else 1f, spring(dampingRatio = 0.5f), label = "press")
+    var foto by remember(t.foto) { mutableStateOf(Config.cachedVideo(ctx, t.foto)?.let { loadBitmap(it) }) }
+    LaunchedEffect(t.foto) { if (foto == null) foto = t.foto?.let { Config.localVideo(ctx, it) }?.let { loadBitmap(it) } }
 
     Box(
         modifier
@@ -208,12 +225,10 @@ private fun TileCard(t: Tile, modifier: Modifier, onClick: () -> Unit) {
             .background(Color.White)
             .clickable(interactionSource = src, indication = null, onClick = onClick)
     ) {
-        TileMedia(t, Modifier.fillMaxSize())
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(0.35f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.72f))
-            )
-        )
+        val f = foto
+        if (f != null) Image(f, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        else Image(painterResource(R.drawable.hero), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.35f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.72f))))
         Box(
             Modifier.padding(14.dp).size(44.dp).clip(RoundedCornerShape(14.dp)).background(Accent),
             contentAlignment = Alignment.Center
@@ -225,30 +240,32 @@ private fun TileCard(t: Tile, modifier: Modifier, onClick: () -> Unit) {
     }
 }
 
-/** Video del botón. Si ya está en la tablet se muestra al instante; si no, la imagen quieta hasta que baje. */
-@Composable
-private fun TileMedia(t: Tile, modifier: Modifier) {
-    val ctx = LocalContext.current
-    var file by remember(t.video) { mutableStateOf(Config.cachedVideo(ctx, t.video)) }
-    LaunchedEffect(t.video) { if (file == null) file = t.video?.let { Config.localVideo(ctx, it) } }
-    val f = file
-    if (f != null) {
-        LoopVideo(f, modifier)
-    } else {
-        Image(painterResource(R.drawable.hero), null, contentScale = ContentScale.Crop, modifier = modifier)
-    }
-}
+private fun loadBitmap(f: File) =
+    runCatching { android.graphics.BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() }.getOrNull()
 
+/**
+ * Video a pantalla completa, una sola vez, encima de la foto del auto.
+ * Mientras no aparece el primer cuadro se sigue viendo la foto (sin negro).
+ */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-private fun LoopVideo(f: File, modifier: Modifier) {
+private fun PlayOnceVideo(f: File, modifier: Modifier, onFirstFrame: () -> Unit, onEnd: () -> Unit) {
     val ctx = LocalContext.current
+    val end by rememberUpdatedState(onEnd)
+    val first by rememberUpdatedState(onFirstFrame)
     val player = remember(f) {
         ExoPlayer.Builder(ctx).build().apply {
             setMediaItem(MediaItem.fromUri(Uri.fromFile(f)))
-            repeatMode = Player.REPEAT_MODE_ONE
+            repeatMode = Player.REPEAT_MODE_OFF
             volume = 0f
             playWhenReady = true
+            addListener(object : Player.Listener {
+                override fun onPlaybackStateChanged(state: Int) {
+                    if (state == Player.STATE_ENDED) end()
+                }
+                override fun onPlayerError(error: androidx.media3.common.PlaybackException) { end() }
+                override fun onRenderedFirstFrame() { first() }
+            })
             prepare()
         }
     }
@@ -258,7 +275,7 @@ private fun LoopVideo(f: File, modifier: Modifier) {
             PlayerView(it).apply {
                 useController = false
                 setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
-                setKeepContentOnPlayerReset(true)
+                setBackgroundColor(android.graphics.Color.TRANSPARENT)
                 resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                 layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                 this.player = player
@@ -369,6 +386,15 @@ private fun AppsScreen(act: MainActivity, onClose: () -> Unit) {
                                 else -> t.destino.ifBlank { "Sin link" }
                             },
                             color = Muted, fontSize = 12.sp, maxLines = 1
+                        )
+                        val ctx2 = LocalContext.current
+                        Text(
+                            when {
+                                t.video == null -> "Sin video en el panel"
+                                Config.cachedVideo(ctx2, t.video) != null -> "Video listo"
+                                else -> "Video bajando…"
+                            },
+                            color = Muted, fontSize = 12.sp
                         )
                         Text("Cambiar app", color = Accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }

@@ -19,7 +19,8 @@ data class Tile(
     val subtitulo: String,
     val tipo: String,
     val destino: String,
-    val video: String?      // URL del video en el panel (se baja y se guarda en la tablet)
+    val video: String?,     // URL del video en el panel (se baja y se guarda en la tablet)
+    val foto: String? = null // URL de la foto del botón
 )
 
 data class LauncherConfig(val pin: String, val tiles: List<Tile>)
@@ -45,7 +46,8 @@ object Config {
             Tile(
                 it.optString("id"), it.optString("titulo"), it.optString("subtitulo"),
                 it.optString("tipo", "web"), it.optString("destino"),
-                it.optString("video").ifBlank { null }
+                it.optString("video").ifBlank { null },
+                it.optString("foto").ifBlank { null }
             )
         }.filter { it.titulo.isNotBlank() }
         return LauncherConfig(j.optString("pin").ifBlank { "1234" }, tiles.ifEmpty { default.tiles })

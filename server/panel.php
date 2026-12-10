@@ -175,6 +175,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'tipo' => in_array($t['tipo'] ?? '', ['app', 'web', 'camara'], true) ? $t['tipo'] : 'web',
                 'destino' => substr(trim((string)($t['destino'] ?? '')), 0, 300),
                 'video' => basename((string)($t['video'] ?? '')),
+                'foto' => basename((string)($t['foto'] ?? '')),
             ];
         }
         $c['tiles'] = $tiles;
@@ -187,19 +188,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         header('Content-Type: application/json');
         $id = modelo_slug((string)$_POST['id']);
         $n = (int)$_POST['n']; $total = (int)$_POST['total'];
-        $ext = strtolower((string)$_POST['ext']) === 'webm' ? 'webm' : 'mp4';
+        $esFoto = ($_POST['cual'] ?? '') === 'foto';
+        $ext = $esFoto ? 'jpg' : (strtolower((string)$_POST['ext']) === 'webm' ? 'webm' : 'mp4');
         if ($id === '' || $total < 1 || $total > 300) exit('{"ok":false}');
         if (!is_dir(VIDEOS_DIR)) mkdir(VIDEOS_DIR, 0750, true);
         $tmp = VIDEOS_DIR . "/_subiendo-$id";
         file_put_contents($tmp, file_get_contents($_FILES['parte']['tmp_name']), $n === 0 ? 0 : FILE_APPEND);
         if ($n < $total - 1) exit('{"ok":true}');
-        $name = $id . '-' . date('YmdHis') . '.' . $ext;
+        $name = $id . ($esFoto ? '-foto-' : '-') . date('YmdHis') . '.' . $ext;
         rename($tmp, VIDEOS_DIR . '/' . $name);
+        $campo = $esFoto ? 'foto' : 'video';
         $c = launcher_config();
         foreach ($c['tiles'] as &$t) {
             if ($t['id'] === $id) {
-                if (!empty($t['video'])) @unlink(VIDEOS_DIR . '/' . basename($t['video']));
-                $t['video'] = $name;
+                if (!empty($t[$campo])) @unlink(VIDEOS_DIR . '/' . basename($t[$campo]));
+                $t[$campo] = $name;
             }
         }
         unset($t);
@@ -589,7 +592,7 @@ if ($p === 'launcher') {
     while (count($tiles) < 6) $tiles[] = ['id' => '', 'titulo' => '', 'subtitulo' => '', 'tipo' => 'web', 'destino' => '', 'video' => ''];
     cabeza('Launcher de la tablet', 'launcher');
     ?>
-    <p class="muted">Los botones de la pantalla de inicio. Para una app instalada, el destino es su paquete (RentScan: <span class="mono">com.imjotag.rentscan</span>). Para una página, el link completo. Dejá el nombre vacío para no mostrar el botón.</p>
+    <p class="muted">Cada botón muestra su <b>foto</b>; al tocarlo, el fondo pasa a su <b>video</b> y cuando termina se abre la app. Los botones de la pantalla de inicio. Para una app instalada, el destino es su paquete (RentScan: <span class="mono">com.imjotag.rentscan</span>). Para una página, el link completo. Dejá el nombre vacío para no mostrar el botón.</p>
     <form method="post" class="card form" style="max-width:none">
       <input type="hidden" name="csrf" value="<?= csrf() ?>">
       <label style="max-width:220px">PIN para "Otras apps"<input name="pin" value="<?= e($c['pin']) ?>" inputmode="numeric" maxlength="8"></label>
@@ -598,7 +601,11 @@ if ($p === 'launcher') {
         <div class="tile" style="--i:<?= $i ?>">
           <input type="hidden" name="t[<?= $i ?>][id]" value="<?= e($t['id']) ?>">
           <input type="hidden" name="t[<?= $i ?>][video]" value="<?= e($t['video']) ?>">
-          <div class="prev"><?php if ($t['video'] && is_file(VIDEOS_DIR . '/' . $t['video'])): ?><video src="video.php?v=<?= e(rawurlencode($t['video'])) ?>" autoplay muted loop playsinline></video><?php else: ?><span class="muted small">Sin video</span><?php endif; ?></div>
+          <input type="hidden" name="t[<?= $i ?>][foto]" value="<?= e($t['foto'] ?? '') ?>">
+          <div class="prev2">
+            <div class="prev"><?php if (!empty($t['foto']) && is_file(VIDEOS_DIR . '/' . $t['foto'])): ?><img src="video.php?v=<?= e(rawurlencode($t['foto'])) ?>" alt=""><?php else: ?><span class="muted small">Sin foto</span><?php endif; ?><b>Botón</b></div>
+            <div class="prev"><?php if ($t['video'] && is_file(VIDEOS_DIR . '/' . $t['video'])): ?><video src="video.php?v=<?= e(rawurlencode($t['video'])) ?>" autoplay muted loop playsinline></video><?php else: ?><span class="muted small">Sin video</span><?php endif; ?><b>Al tocar</b></div>
+          </div>
           <label>Nombre<input name="t[<?= $i ?>][titulo]" value="<?= e($t['titulo']) ?>" placeholder="Ej: RentWork"></label>
           <label>Texto chico<input name="t[<?= $i ?>][subtitulo]" value="<?= e($t['subtitulo']) ?>"></label>
           <label>Abre
@@ -609,7 +616,10 @@ if ($p === 'launcher') {
             </select></label>
           <label>Link o paquete<input name="t[<?= $i ?>][destino]" value="<?= e($t['destino']) ?>" placeholder="https://… o com.empresa.app"></label>
           <?php if ($t['id'] !== ''): ?>
-            <label class="file"><input type="file" accept="video/mp4,video/webm" onchange="subirVideo(this, '<?= e($t['id']) ?>')"><span><?= $t['video'] ? 'Cambiar video' : 'Subir video' ?></span></label>
+            <div class="row" style="gap:8px;margin:0">
+              <label class="file"><input type="file" accept="image/*" onchange="subirFoto(this, '<?= e($t['id']) ?>')"><span><?= !empty($t['foto']) ? 'Cambiar foto' : 'Subir foto' ?></span></label>
+              <label class="file"><input type="file" accept="video/mp4,video/webm" onchange="subirVideo(this, '<?= e($t['id']) ?>')"><span><?= $t['video'] ? 'Cambiar video' : 'Subir video' ?></span></label>
+            </div>
             <span class="muted small vprog"></span>
             <label class="small"><input type="checkbox" name="t[<?= $i ?>][quitar]" value="1" style="display:inline;width:auto"> Quitar botón</label>
           <?php else: ?><span class="muted small">Guardá para poder subirle video</span><?php endif; ?>
@@ -619,6 +629,23 @@ if ($p === 'launcher') {
       <button name="do" value="launcher">Guardar</button>
     </form>
     <script>
+    async function subirFoto(input, id) {
+      const f = input.files[0]; if (!f) return;
+      const prog = input.closest('.tile').querySelector('.vprog');
+      prog.textContent = 'Subiendo foto…';
+      const img = new Image(); const url = URL.createObjectURL(f);
+      await new Promise((ok, mal) => { img.onload = ok; img.onerror = mal; img.src = url; });
+      const k = Math.min(1, 1200 / Math.max(img.naturalWidth || 1200, img.naturalHeight || 1200));
+      const c = document.createElement('canvas'); c.width = Math.round((img.naturalWidth || 1200) * k); c.height = Math.round((img.naturalHeight || 800) * k);
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+      const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.86));
+      const fd = new FormData();
+      fd.append('csrf', '<?= csrf() ?>'); fd.append('do', 'video_parte'); fd.append('cual', 'foto'); fd.append('id', id);
+      fd.append('n', 0); fd.append('total', 1); fd.append('ext', 'jpg'); fd.append('parte', blob, 'foto.jpg');
+      const r = await (await fetch('panel.php', { method: 'POST', body: fd })).json();
+      prog.textContent = r.ok ? 'Listo' : 'Error al subir';
+      if (r.ok) setTimeout(() => location.reload(), 500);
+    }
     async function subirVideo(input, id) {
       const f = input.files[0]; if (!f) return;
       const prog = input.closest('.tile').querySelector('.vprog');
@@ -819,7 +846,8 @@ button:hover{filter:brightness(1.06)}button:active{transform:scale(.97)}button.g
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px;margin:6px 0 18px}
 .tile{border:1px solid var(--line);border-radius:16px;padding:14px;animation:rise .35s ease both;animation-delay:calc(var(--i,0)*40ms)}
 .tile .prev{aspect-ratio:16/9;border-radius:12px;background:var(--soft);display:flex;align-items:center;justify-content:center;overflow:hidden;margin-bottom:10px}
-.tile video{width:100%;height:100%;object-fit:cover}
+.tile video,.tile .prev img{width:100%;height:100%;object-fit:cover}
+.prev2{display:grid;grid-template-columns:1fr 1fr;gap:8px}.prev2 .prev{position:relative;margin-bottom:10px}.prev2 b{position:absolute;left:6px;bottom:4px;font-size:11px;color:#fff;text-shadow:0 1px 2px #000}
 select{display:block;width:100%;margin-top:4px;padding:11px 13px;border:1px solid var(--line);border-radius:10px;font:inherit;background:#fff}
 .sv{display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:14px 16px}
 .lote{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin-bottom:20px}.lote .res{flex-basis:100%;list-style:none;margin:0;padding:0}
