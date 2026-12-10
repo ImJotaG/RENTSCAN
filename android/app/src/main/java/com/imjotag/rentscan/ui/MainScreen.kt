@@ -116,15 +116,23 @@ private fun UnplugOverlay(vm: ScanViewModel) {
 @Composable
 private fun Header(vm: ScanViewModel) {
     Column {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Logo(analyzing = vm.analyzing || vm.connectStep > 0, connected = vm.connected)
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = { vm.showLog = !vm.showLog }) {
-                Text(if (vm.showLog) "Cerrar registro" else "Registro")
+        val ctx = LocalContext.current
+        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+            // Casa: vuelve a la pantalla de inicio (el launcher)
+            HeaderIcon(Icons.Outlined.Home, "Inicio", Modifier.align(Alignment.CenterStart)) {
+                ctx.startActivity(
+                    Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
             }
+            Box(Modifier.align(Alignment.Center)) {
+                Logo(analyzing = vm.analyzing || vm.connectStep > 0, connected = vm.connected)
+            }
+            HeaderIcon(
+                if (vm.showLog) Icons.Outlined.Close else Icons.Outlined.ReceiptLong,
+                if (vm.showLog) "Cerrar" else "Registro",
+                Modifier.align(Alignment.CenterEnd)
+            ) { vm.showLog = !vm.showLog }
         }
         val busy = vm.busy
         AnimatedVisibility(busy != null) {
@@ -135,6 +143,21 @@ private fun Header(vm: ScanViewModel) {
             }
         }
         HorizontalDivider(color = C.Line)
+    }
+}
+
+/** Botón redondo con ícono y texto chico abajo. */
+@Composable
+private fun HeaderIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, modifier: Modifier, onClick: () -> Unit) {
+    Column(
+        modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            Modifier.size(44.dp).clip(RoundedCornerShape(50)).background(Color(0xFFFFF4EC)),
+            contentAlignment = Alignment.Center
+        ) { Icon(icon, label, tint = C.Accent, modifier = Modifier.size(26.dp)) }
+        Text(label, color = C.Muted, fontSize = 11.sp)
     }
 }
 
