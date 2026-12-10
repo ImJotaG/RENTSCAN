@@ -35,7 +35,7 @@ class Updater(private val ctx: Context) {
         val number = tag.substringAfterLast('.').toIntOrNull() ?: return@withContext null
         val assets = j.getJSONArray("assets")
         val apk = (0 until assets.length()).map { assets.getJSONObject(it) }
-            .firstOrNull { it.getString("name") == "Inicio.apk" } ?: return@withContext null
+            .firstOrNull { it.getString("name") == "rentscan-inicio.apk" } ?: return@withContext null
         if (number <= BuildConfig.VERSION_CODE) null
         else Release(number, tag.removePrefix("v"), apk.getString("browser_download_url"))
     }

@@ -55,7 +55,7 @@ jobs:
       - name: Renombrar
         run: |
           cp android/app/build/outputs/apk/release/app-release.apk RentScan.apk
-          cp android/launcher/build/outputs/apk/release/launcher-release.apk Inicio.apk
+          cp android/launcher/build/outputs/apk/release/launcher-release.apk rentscan-inicio.apk
 
       - name: Publicar en Releases
         uses: softprops/action-gh-release@v2
@@ -65,4 +65,4 @@ jobs:
           body: ${{ github.event.head_commit.message }}
           files: |
             RentScan.apk
-            Inicio.apk
+            rentscan-inicio.apk
