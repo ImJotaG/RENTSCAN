@@ -63,40 +63,20 @@ fun InicioTheme(content: @Composable () -> Unit) {
 @Composable
 fun HomeScreen(act: MainActivity) {
     val cfg = act.config ?: Config.default
-    var launching by remember { mutableStateOf<Tile?>(null) }
     var askPin by remember { mutableStateOf(false) }
     var showApps by remember { mutableStateOf(false) }
 
-    // Al volver al inicio se limpia la animación de apertura y se esconde "Otras apps"
-    LaunchedEffect(act.returns) { launching = null; showApps = false }
+    // Al volver al inicio se esconde "Otras apps"
+    LaunchedEffect(act.returns) { showApps = false }
 
     Box(Modifier.fillMaxSize().background(Color.White)) {
         HeroBackground()
-        Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 28.dp, vertical = 18.dp)) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 18.dp)) {
             TopBar(act, onMore = { askPin = true })
             Spacer(Modifier.weight(1f))
             act.update?.let { UpdateCard(act, it) }
             Spacer(Modifier.height(14.dp))
-            Tiles(cfg.tiles, act.returns) { launching = it }
-        }
-
-        // Animación de apertura: el botón crece a pantalla completa y después abre
-        AnimatedContent(
-            launching, label = "abrir",
-            transitionSpec = {
-                (fadeIn(tween(250)) + scaleIn(tween(450, easing = FastOutSlowInEasing), initialScale = 0.55f)) togetherWith
-                    fadeOut(tween(200))
-            }
-        ) { t ->
-            if (t != null) {
-                LaunchOverlay(t)
-                LaunchedEffect(t) {
-                    delay(700)
-                    act.open(t)
-                    delay(1500)
-                    launching = null
-                }
-            }
+            Tiles(cfg.tiles) { act.open(it) }
         }
 
         AnimatedVisibility(showApps, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
@@ -184,7 +164,7 @@ private fun TopBar(act: MainActivity, onMore: () -> Unit) {
 // ---------------------------------------------------------------- botones
 
 @Composable
-private fun Tiles(tiles: List<Tile>, returns: Int, onOpen: (Tile) -> Unit) {
+private fun Tiles(tiles: List<Tile>, onOpen: (Tile) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val cols = when {
             maxWidth >= 1000.dp -> minOf(tiles.size, 4)
@@ -193,12 +173,10 @@ private fun Tiles(tiles: List<Tile>, returns: Int, onOpen: (Tile) -> Unit) {
         }
         val rows = tiles.chunked(cols)
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            var index = 0
             rows.forEach { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     row.forEach { t ->
-                        val i = index++
-                        TileCard(t, i, returns, Modifier.weight(1f)) { onOpen(t) }
+                        TileCard(t, Modifier.weight(1f)) { onOpen(t) }
                     }
                     repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
                 }
@@ -216,24 +194,14 @@ private fun iconFor(t: Tile): ImageVector = when {
 }
 
 @Composable
-private fun TileCard(t: Tile, index: Int, returns: Int, modifier: Modifier, onClick: () -> Unit) {
-    // Entrada escalonada cada vez que se vuelve al inicio
-    val appear = remember(returns) { Animatable(0f) }
-    LaunchedEffect(returns) {
-        delay(90L * index)
-        appear.animateTo(1f, spring(dampingRatio = 0.7f, stiffness = 220f))
-    }
+private fun TileCard(t: Tile, modifier: Modifier, onClick: () -> Unit) {
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
     val press by animateFloatAsState(if (pressed) 0.95f else 1f, spring(dampingRatio = 0.5f), label = "press")
 
     Box(
         modifier
-            .graphicsLayer {
-                alpha = appear.value
-                translationY = (1f - appear.value) * 60.dp.toPx()
-                scaleX = press; scaleY = press
-            }
+            .graphicsLayer { scaleX = press; scaleY = press }
             .aspectRatio(1.45f)
             .shadow(10.dp, RoundedCornerShape(22.dp))
             .clip(RoundedCornerShape(22.dp))
@@ -303,18 +271,6 @@ private fun LoopVideo(f: File, modifier: Modifier) {
     )
 }
 
-@Composable
-private fun LaunchOverlay(t: Tile) {
-    Box(Modifier.fillMaxSize().background(Ink)) {
-        TileMedia(t, Modifier.fillMaxSize())
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.7f))))
-        Column(Modifier.align(Alignment.BottomStart).padding(40.dp)) {
-            Text(t.titulo, color = Color.White, fontSize = 48.sp, fontWeight = FontWeight.Bold)
-            Text("Abriendo…", color = Accent, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-        }
-    }
-}
-
 // ---------------------------------------------------------------- actualización
 
 @Composable
@@ -373,7 +329,7 @@ private fun PinDialog(pin: String, onOk: () -> Unit, onCancel: () -> Unit) {
 @Composable
 private fun AppsScreen(act: MainActivity, onClose: () -> Unit) {
     val apps = remember { act.installedApps() }
-    Column(Modifier.fillMaxSize().background(Color.White).systemBarsPadding().padding(24.dp)) {
+    Column(Modifier.fillMaxSize().background(Color.White).padding(24.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Otras apps", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Ink)
             Spacer(Modifier.weight(1f))
