@@ -63,6 +63,15 @@ jobs:
           tag_name: v0.1.${{ github.run_number }}
           name: RentScan 0.1.${{ github.run_number }}
           body: ${{ github.event.head_commit.message }}
-          files: |
-            RentScan.apk
-            rentscan-inicio.apk
+          files: RentScan.apk
+
+      # El launcher va en su propia versión (marcada "pre-release" para que no sea la
+      # "última" que lee RentScan); el launcher la busca por el prefijo inicio-v
+      - name: Publicar launcher
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: inicio-v0.1.${{ github.run_number }}
+          name: RentScan Inicio 0.1.${{ github.run_number }}
+          prerelease: true
+          body: Launcher de la tablet
+          files: rentscan-inicio.apk

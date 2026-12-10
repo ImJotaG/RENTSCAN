@@ -23,21 +23,26 @@ class Updater(private val ctx: Context) {
 
     private val api = "https://api.github.com/repos/ImJotaG/RENTSCAN/releases/latest"
 
-    /** Devuelve la versión nueva si hay una mayor a la instalada. */
+    /** Devuelve la versión nueva del launcher (versiones "inicio-v0.1.N") si hay una mayor a la instalada. */
     suspend fun check(): Release? = withContext(Dispatchers.IO) {
-        val c = URL(api).openConnection() as HttpURLConnection
+        val c = URL("https://api.github.com/repos/ImJotaG/RENTSCAN/releases?per_page=15").openConnection() as HttpURLConnection
         c.connectTimeout = 8000
         c.readTimeout = 10000
         c.setRequestProperty("Accept", "application/vnd.github+json")
         if (c.responseCode != 200) throw IllegalStateException("GitHub respondió ${c.responseCode}")
-        val j = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
-        val tag = j.getString("tag_name")                       // "v0.1.7"
-        val number = tag.substringAfterLast('.').toIntOrNull() ?: return@withContext null
-        val assets = j.getJSONArray("assets")
-        val apk = (0 until assets.length()).map { assets.getJSONObject(it) }
-            .firstOrNull { it.getString("name") == "rentscan-inicio.apk" } ?: return@withContext null
-        if (number <= BuildConfig.VERSION_CODE) null
-        else Release(number, tag.removePrefix("v"), apk.getString("browser_download_url"))
+        val arr = org.json.JSONArray(c.inputStream.bufferedReader().use { it.readText() })
+        for (i in 0 until arr.length()) {
+            val j = arr.getJSONObject(i)
+            val tag = j.getString("tag_name")
+            if (!tag.startsWith("inicio-v")) continue
+            val number = tag.substringAfterLast('.').toIntOrNull() ?: continue
+            val assets = j.getJSONArray("assets")
+            val apk = (0 until assets.length()).map { assets.getJSONObject(it) }
+                .firstOrNull { it.getString("name") == "rentscan-inicio.apk" } ?: continue
+            return@withContext if (number <= BuildConfig.VERSION_CODE) null
+            else Release(number, tag.removePrefix("inicio-v"), apk.getString("browser_download_url"))
+        }
+        null
     }
 
     /** Android pide una sola vez permitir instalar apps desde RentScan. */
