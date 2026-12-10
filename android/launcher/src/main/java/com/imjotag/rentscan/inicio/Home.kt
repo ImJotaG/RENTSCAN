@@ -225,22 +225,17 @@ private fun TileCard(t: Tile, modifier: Modifier, onClick: () -> Unit) {
     }
 }
 
-/** Video del botón si está cargado en el panel; si no, la imagen del auto con un movimiento suave. */
+/** Video del botón. Si ya está en la tablet se muestra al instante; si no, la imagen quieta hasta que baje. */
 @Composable
 private fun TileMedia(t: Tile, modifier: Modifier) {
     val ctx = LocalContext.current
-    var file by remember(t.video) { mutableStateOf<File?>(null) }
-    LaunchedEffect(t.video) { file = t.video?.let { Config.localVideo(ctx, it) } }
+    var file by remember(t.video) { mutableStateOf(Config.cachedVideo(ctx, t.video)) }
+    LaunchedEffect(t.video) { if (file == null) file = t.video?.let { Config.localVideo(ctx, it) } }
     val f = file
     if (f != null) {
         LoopVideo(f, modifier)
     } else {
-        val tr = rememberInfiniteTransition(label = "img")
-        val z by tr.animateFloat(1.15f, 1.3f, infiniteRepeatable(tween(9000 + t.id.length * 700), RepeatMode.Reverse), label = "iz")
-        Image(
-            painterResource(R.drawable.hero), null, contentScale = ContentScale.Crop,
-            modifier = modifier.graphicsLayer { scaleX = z; scaleY = z }
-        )
+        Image(painterResource(R.drawable.hero), null, contentScale = ContentScale.Crop, modifier = modifier)
     }
 }
 
@@ -262,6 +257,8 @@ private fun LoopVideo(f: File, modifier: Modifier) {
         factory = {
             PlayerView(it).apply {
                 useController = false
+                setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                setKeepContentOnPlayerReset(true)
                 resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                 layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                 this.player = player
@@ -329,16 +326,56 @@ private fun PinDialog(pin: String, onOk: () -> Unit, onCancel: () -> Unit) {
 @Composable
 private fun AppsScreen(act: MainActivity, onClose: () -> Unit) {
     val apps = remember { act.installedApps() }
+    val tiles = act.config?.tiles ?: emptyList()
+    var picking by remember { mutableStateOf<Tile?>(null) }   // botón al que se le está eligiendo app
+
     Column(Modifier.fillMaxSize().background(Color.White).padding(24.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Otras apps", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Ink)
+            Text(
+                picking?.let { "Elegí la app para \"${it.titulo}\"" } ?: "Otras apps",
+                fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Ink
+            )
             Spacer(Modifier.weight(1f))
-            OutlinedButton(onClick = { act.openAndroidSettings() }) { Text("Ajustes de Android") }
-            Spacer(Modifier.width(10.dp))
-            Button(onClick = onClose) { Text("Volver al inicio") }
+            if (picking != null) {
+                TextButton(onClick = { act.chooseApp(picking!!.id, null); picking = null }) { Text("Usar lo del panel") }
+                Spacer(Modifier.width(10.dp))
+                OutlinedButton(onClick = { picking = null }) { Text("Cancelar") }
+            } else {
+                OutlinedButton(onClick = { act.openAndroidSettings() }) { Text("Ajustes de Android") }
+                Spacer(Modifier.width(10.dp))
+                Button(onClick = onClose) { Text("Volver al inicio") }
+            }
         }
         Text("Versión del inicio ${BuildConfig.VERSION_NAME}", color = Muted, fontSize = 12.sp)
         Spacer(Modifier.height(16.dp))
+
+        if (picking == null) {
+            Text("Botones del inicio", fontWeight = FontWeight.SemiBold, color = Ink)
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                tiles.forEach { t ->
+                    Column(
+                        Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(Color(0xFFFFF4EC))
+                            .clickable { picking = t }.padding(14.dp)
+                    ) {
+                        Text(t.titulo, fontWeight = FontWeight.Bold, color = Ink)
+                        Text(
+                            when (t.tipo) {
+                                "app" -> act.appLabel(t.destino)
+                                "camara" -> "Cámara"
+                                else -> t.destino.ifBlank { "Sin link" }
+                            },
+                            color = Muted, fontSize = 12.sp, maxLines = 1
+                        )
+                        Text("Cambiar app", color = Accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+            Text("Todas las apps", fontWeight = FontWeight.SemiBold, color = Ink)
+            Spacer(Modifier.height(8.dp))
+        }
+
         LazyVerticalGrid(
             columns = GridCells.Adaptive(150.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -347,7 +384,10 @@ private fun AppsScreen(act: MainActivity, onClose: () -> Unit) {
             items(apps, key = { it.second }) { (label, pkg) ->
                 Column(
                     Modifier.clip(RoundedCornerShape(14.dp)).background(Color(0xFFF6F7F9))
-                        .clickable { act.openApp(pkg) }.padding(14.dp)
+                        .clickable {
+                            val p = picking
+                            if (p != null) { act.chooseApp(p.id, pkg); picking = null } else act.openApp(pkg)
+                        }.padding(14.dp)
                 ) {
                     Text(label, fontWeight = FontWeight.SemiBold, color = Ink, maxLines = 2)
                     Text(pkg, color = Muted, fontSize = 11.sp, maxLines = 1)

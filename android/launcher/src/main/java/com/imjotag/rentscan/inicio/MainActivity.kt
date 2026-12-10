@@ -23,7 +23,30 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
+    /** Lo que manda el panel. */
+    private var serverConfig: LauncherConfig? = null
+    /** Lo que se muestra: el panel + las apps elegidas en la tablet para cada botón. */
     var config by mutableStateOf<LauncherConfig?>(null)
+
+    private val prefs by lazy { getSharedPreferences("inicio", MODE_PRIVATE) }
+
+    /** App elegida en la tablet para un botón (gana sobre lo que diga el panel). */
+    fun chosenApp(tileId: String): String? = prefs.getString("app_$tileId", null)
+
+    fun chooseApp(tileId: String, pkg: String?) {
+        prefs.edit().apply { if (pkg == null) remove("app_$tileId") else putString("app_$tileId", pkg) }.apply()
+        applyConfig()
+    }
+
+    private fun applyConfig() {
+        val base = serverConfig ?: return
+        config = base.copy(tiles = base.tiles.map { t ->
+            chosenApp(t.id)?.let { t.copy(tipo = "app", destino = it) } ?: t
+        })
+    }
+
+    fun appLabel(pkg: String): String =
+        runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
     var update by mutableStateOf<Updater.Release?>(null)
     var battery by mutableIntStateOf(-1)
     var charging by mutableStateOf(false)
@@ -35,7 +58,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        config = Config.cached(this)
+        serverConfig = Config.cached(this)
+        applyConfig()
         // En la pantalla de inicio "atrás" no hace nada
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {}
@@ -63,7 +87,7 @@ class MainActivity : ComponentActivity() {
         returns++
         readBattery()
         lifecycleScope.launch {
-            Config.fetch(this@MainActivity)?.let { config = it }
+            Config.fetch(this@MainActivity)?.let { if (it != serverConfig) { serverConfig = it; applyConfig() } }
             update = runCatching { updater.check() }.getOrNull()
         }
     }

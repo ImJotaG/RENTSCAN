@@ -70,11 +70,20 @@ object Config {
         }.getOrNull()
     }
 
+    private fun videoFile(ctx: Context, url: String): File {
+        val name = url.substringAfterLast('=').substringAfterLast('/').replace(Regex("[^A-Za-z0-9._-]"), "_")
+        return File(File(ctx.filesDir, "videos").apply { mkdirs() }, name)
+    }
+
+    /** Video ya guardado en la tablet (sin esperar nada), o null. */
+    fun cachedVideo(ctx: Context, url: String?): File? =
+        url?.let { videoFile(ctx, it) }?.takeIf { it.exists() && it.length() > 0 }
+
     /** Devuelve el video guardado en la tablet; si no está, lo baja. */
     suspend fun localVideo(ctx: Context, url: String): File? = withContext(Dispatchers.IO) {
-        val name = url.substringAfterLast('=').substringAfterLast('/').replace(Regex("[^A-Za-z0-9._-]"), "_")
-        val dir = File(ctx.filesDir, "videos").apply { mkdirs() }
-        val f = File(dir, name)
+        val f = videoFile(ctx, url)
+        val dir = f.parentFile!!
+        val name = f.name
         if (f.exists() && f.length() > 0) return@withContext f
         runCatching {
             val c = URL(url).openConnection() as HttpURLConnection
