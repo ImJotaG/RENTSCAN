@@ -56,6 +56,18 @@ object Server {
         }.getOrNull()
     }
 
+    data class Resultado(val vin: String, val matricula: String, val modelo: String)
+
+    /** Autos cuya matrícula contiene lo escrito (para autos que no informan el VIN). */
+    suspend fun buscar(key: String, matricula: String): List<Resultado> = withContext(Dispatchers.IO) {
+        runCatching {
+            val c = open("buscar.php?matricula=" + URLEncoder.encode(matricula, "UTF-8"), key)
+            val arr = JSONObject(c.inputStream.bufferedReader().use { it.readText() }).getJSONArray("autos")
+            (0 until arr.length()).map { arr.getJSONObject(it) }
+                .map { Resultado(it.getString("vin"), it.getString("matricula"), it.getString("modelo")) }
+        }.getOrDefault(emptyList())
+    }
+
     suspend fun foto(url: String): Bitmap? = withContext(Dispatchers.IO) {
         runCatching {
             val c = URL(url).openConnection() as HttpURLConnection

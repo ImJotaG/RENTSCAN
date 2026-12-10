@@ -49,6 +49,7 @@ fun MainScreen(vm: ScanViewModel) {
         vm.message?.let { snack.showSnackbar(it); vm.message = null }
     }
 
+    Box(Modifier.fillMaxSize()) {
     Scaffold(snackbarHost = { SnackbarHost(snack) }, containerColor = Color.White) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
             Header(vm)
@@ -76,6 +77,38 @@ fun MainScreen(vm: ScanViewModel) {
                     }
                 }
             }
+        }
+    }
+    AnimatedVisibility(
+        vm.showUnplug,
+        enter = fadeIn(tween(250)) + scaleIn(initialScale = 0.96f),
+        exit = fadeOut(tween(300))
+    ) { UnplugOverlay(vm) }
+    }
+}
+
+/** Pantalla completa que no se va hasta confirmar que el ELM se sacó del auto. */
+@Composable
+private fun UnplugOverlay(vm: ScanViewModel) {
+    val t = rememberInfiniteTransition(label = "alerta")
+    val pulse by t.animateFloat(1f, 1.06f, infiniteRepeatable(tween(500), RepeatMode.Reverse), label = "p")
+    Column(
+        Modifier.fillMaxSize().background(Color.White).clickable(enabled = false) {}.padding(32.dp)
+            .verticalScroll(rememberScrollState()),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text(
+            "Sacá el escáner del auto", fontSize = 32.sp, fontWeight = FontWeight.ExtraBold, color = C.Accent,
+            modifier = Modifier.scale(pulse)
+        )
+        Spacer(Modifier.height(8.dp))
+        Text("Si queda enchufado, gasta la batería y te lo olvidás.", color = C.Muted, fontSize = 16.sp)
+        Spacer(Modifier.height(28.dp))
+        UnplugAnimation(Modifier.fillMaxWidth(0.8f).widthIn(max = 560.dp).aspectRatio(2.2f))
+        Spacer(Modifier.height(32.dp))
+        Button(onClick = { vm.unplugDone() }, modifier = Modifier.height(56.dp).widthIn(min = 260.dp)) {
+            Text("Ya lo saqué", fontSize = 18.sp)
         }
     }
 }
@@ -249,6 +282,7 @@ private fun VehicleCard(vm: ScanViewModel, modifier: Modifier) {
             )
         }
         Text(vm.vin?.let { "VIN $it" } ?: "VIN no informado", color = C.Muted, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+        AnimatedVisibility(vm.vin == null && !vm.analyzing) { LinkCarBox(vm) }
         val detail = listOfNotNull(info?.anio, info?.color?.lowercase()?.replaceFirstChar { it.uppercase() }, info?.km?.let { "%,d km".format(it).replace(',', '.') }, info?.combustible?.lowercase()?.replaceFirstChar { it.uppercase() })
         if (detail.isNotEmpty()) Text(detail.joinToString(" · "), color = C.Muted, fontSize = 13.sp)
         AnimatedVisibility(info?.estado != null, enter = expandVertically() + fadeIn()) {
@@ -296,7 +330,45 @@ private fun VehicleCard(vm: ScanViewModel, modifier: Modifier) {
         Spacer(Modifier.height(12.dp))
         Text(vm.protocol, color = C.Muted, fontSize = 12.sp)
         if (wide) Spacer(Modifier.weight(1f))
-        TextButton(onClick = { vm.disconnect() }) { Text("Desconectar") }
+        TextButton(onClick = { vm.disconnectByUser() }) { Text("Desconectar") }
+    }
+}
+
+/** El auto no dijo su VIN: buscarlo por matrícula para que el escaneo quede en su ficha. */
+@Composable
+private fun LinkCarBox(vm: ScanViewModel) {
+    var q by remember { mutableStateOf("") }
+    Column(
+        Modifier.padding(top = 10.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFFFFF4EC)).padding(12.dp)
+    ) {
+        Text("¿Qué auto es?", fontWeight = FontWeight.SemiBold)
+        Text("No informó el chasis. Escribí la matrícula para vincular el escaneo.", color = C.Muted, fontSize = 12.sp)
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                q, { q = it.uppercase() }, singleLine = true, placeholder = { Text("ABC1234") },
+                modifier = Modifier.weight(1f),
+                keyboardOptions = KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Characters)
+            )
+            Spacer(Modifier.width(8.dp))
+            Button(onClick = { vm.searchPlate(q) }, enabled = q.length >= 3 && !vm.plateSearching) {
+                Text(if (vm.plateSearching) "…" else "Buscar")
+            }
+        }
+        vm.plateResults.forEach { r ->
+            Row(
+                Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color.White)
+                    .clickable { vm.linkCar(r) }.padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(r.matricula, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp,
+                    modifier = Modifier.border(2.dp, C.Ink, RoundedCornerShape(5.dp)).padding(horizontal = 8.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(r.modelo, modifier = Modifier.weight(1f), maxLines = 1)
+                Text("Vincular", color = C.Accent, fontWeight = FontWeight.SemiBold)
+            }
+        }
     }
 }
 

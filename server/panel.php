@@ -134,6 +134,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         flash('Foto borrada');
         ir('?p=modelos');
     }
+    if ($do === 'vincular') {
+        $file = AUTOS_DIR . '/' . basename((string)$_POST['archivo']);
+        $i = (int)$_POST['i'];
+        $dest = trim((string)$_POST['auto']);
+        $vin = vin_valido(strtoupper($dest)) ? strtoupper($dest) : vin_por_matricula($dest);
+        $origen = leer_json($file, ['escaneos' => []]);
+        if (!$vin) { flash("No encontré un auto con matrícula o chasis \"$dest\""); ir('?p=sinvin'); }
+        if (!isset($origen['escaneos'][$i])) { flash('Ese escaneo ya no está'); ir('?p=sinvin'); }
+        $scan = $origen['escaneos'][$i];
+        array_splice($origen['escaneos'], $i, 1);
+        if ($origen['escaneos']) guardar_json($file, $origen); else @unlink($file);
+        $a = leer_auto($vin);
+        $a['escaneos'][] = $scan;
+        usort($a['escaneos'], fn($x, $y) => strcmp($y['fecha'], $x['fecha']));
+        $a['ultimo'] = max($a['ultimo'] ?? '', $scan['fecha']);
+        guardar_auto($a);
+        flash('Escaneo vinculado a ' . modelo_de($a) . ' ' . ($a['carflow']['matricula'] ?? $vin));
+        ir('?p=sinvin');
+    }
+    if ($do === 'borrar_sinvin') {
+        $file = AUTOS_DIR . '/' . basename((string)$_POST['archivo']);
+        $origen = leer_json($file, ['escaneos' => []]);
+        array_splice($origen['escaneos'], (int)$_POST['i'], 1);
+        if ($origen['escaneos']) guardar_json($file, $origen); else @unlink($file);
+        flash('Escaneo borrado');
+        ir('?p=sinvin');
+    }
     if ($do === 'salir') { session_destroy(); ir(''); }
 }
 
@@ -246,7 +273,10 @@ function guardar_logo(string $tmp, string $slug): bool
 function todos_los_autos(): array
 {
     $out = [];
-    foreach (glob(AUTOS_DIR . '/*.json') ?: [] as $f) $out[] = leer_json($f);
+    foreach (glob(AUTOS_DIR . '/*.json') ?: [] as $f) {
+        if (strpos(basename($f), 'SIN-VIN-') === 0) continue;
+        $out[] = leer_json($f);
+    }
     // primero los escaneados (el más reciente arriba), después el resto por modelo
     usort($out, fn($a, $b) => [$b['ultimo'] ?? '', modelo_de($a)] <=> [$a['ultimo'] ?? '', modelo_de($b)]);
     return $out;
@@ -262,7 +292,9 @@ function fecha_corta(?string $f): string
 // ---------------------------------------------------------------- vistas
 function cabeza(string $titulo, string $activo): void
 {
-    $nav = ['autos' => 'Autos', 'modelos' => 'Modelos', 'marcas' => 'Marcas', 'importar' => 'Importar flota', 'ajustes' => 'Ajustes'];
+    $sinvin = 0;
+    foreach (archivos_sin_vin() as $f) $sinvin += count(leer_json($f)['escaneos'] ?? []);
+    $nav = ['autos' => 'Autos', 'sinvin' => 'Sin vincular' . ($sinvin ? " ($sinvin)" : ''), 'modelos' => 'Modelos', 'marcas' => 'Marcas', 'importar' => 'Importar flota', 'ajustes' => 'Ajustes'];
     ?><!DOCTYPE html>
 <html lang="es"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -505,6 +537,39 @@ if ($p === 'modelos') {
     exit;
 }
 
+// ---------- escaneos sin VIN
+if ($p === 'sinvin') {
+    cabeza('Escaneos sin vincular', 'sinvin');
+    $lista = [];
+    foreach (archivos_sin_vin() as $f) foreach ((leer_json($f)['escaneos'] ?? []) as $i => $s) $lista[] = [basename($f), $i, $s];
+    usort($lista, fn($x, $y) => strcmp($y[2]['fecha'], $x[2]['fecha']));
+    ?>
+    <p class="muted">Autos que no informaron el chasis. Escribí la matrícula (o el chasis) del auto y el escaneo pasa a su ficha.</p>
+    <datalist id="mats"><?php foreach (todos_los_autos() as $a) if (!empty($a['carflow']['matricula'])) echo '<option value="' . e($a['carflow']['matricula']) . '">' . e(modelo_de($a)) . '</option>'; ?></datalist>
+    <?php foreach ($lista as $k => [$file, $i, $s]): ?>
+      <div class="scan" style="--i:<?= $k ?>">
+        <div class="sv">
+          <div>
+            <b><?= e(fecha_corta($s['fecha'])) ?></b>
+            <span class="pill <?= $s['fallas'] ? 'bad' : 'ok' ?>"><?= $s['fallas'] ? count($s['fallas']) . ' fallas' : 'Sin fallas' ?></span>
+            <?php if ($s['check'] !== null): ?><span class="pill <?= $s['check'] ? 'bad' : 'ok' ?>">Check <?= $s['check'] ? 'encendido' : 'apagado' ?></span><?php endif; ?>
+            <div class="muted small"><?= e(trim($s['accion'] . ' · ' . $s['bateria'] . ' · ' . $s['protocolo'] . ' · ' . $s['equipo'], ' ·')) ?></div>
+            <?php if ($s['fallas']): ?><div class="small"><?= e(implode(', ', array_column($s['fallas'], 'codigo'))) ?></div><?php endif; ?>
+          </div>
+          <form method="post" class="search" style="min-width:0;flex:0 1 380px">
+            <input type="hidden" name="csrf" value="<?= csrf() ?>"><input type="hidden" name="archivo" value="<?= e($file) ?>"><input type="hidden" name="i" value="<?= $i ?>">
+            <input name="auto" list="mats" placeholder="Matrícula o chasis" required style="text-transform:uppercase">
+            <button name="do" value="vincular">Vincular</button>
+            <button name="do" value="borrar_sinvin" class="ghost" formnovalidate onclick="return confirm('¿Borrar este escaneo?')">Borrar</button>
+          </form>
+        </div>
+      </div>
+    <?php endforeach; ?>
+    <?php if (!$lista): ?><p class="muted">No hay escaneos sin vincular.</p><?php endif;
+    pie();
+    exit;
+}
+
 // ---------- importar flota
 if ($p === 'importar') {
     cabeza('Importar flota', 'importar');
@@ -647,6 +712,7 @@ button:hover{filter:brightness(1.06)}button:active{transform:scale(.97)}button.g
 .two{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}@media(max-width:700px){.two{grid-template-columns:1fr}}
 .flash{background:#fff4ec;border:1px solid #fbd3b8;color:#9a3f0b;padding:12px 16px;border-radius:12px;margin-bottom:18px;animation:rise .3s ease both}
 .err{color:var(--bad)}
+.sv{display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:14px 16px}
 .lote{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin-bottom:20px}.lote .res{flex-basis:100%;list-style:none;margin:0;padding:0}
 .lote li{padding:6px 0;border-top:1px solid var(--line);animation:rise .3s ease both}.lote li.ok span{color:var(--ok)}.lote li.bad span{color:var(--bad)}
 .lote .ver{display:inline-block;margin-top:10px;color:var(--a);font-weight:600}

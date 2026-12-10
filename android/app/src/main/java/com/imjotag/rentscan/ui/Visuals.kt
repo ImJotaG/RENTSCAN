@@ -293,3 +293,73 @@ fun BrandScanner(
 private fun Modifier.graphicsLayerScale(s: Float) = this.then(
     Modifier.graphicsLayer(scaleX = s, scaleY = s)
 )
+
+// ---------------------------------------------------------------- desenchufar
+
+/**
+ * Un ELM327 saliendo del conector OBD del auto, en loop:
+ * enchufado (luz titilando) -> se desliza hacia afuera -> vuelve.
+ */
+@Composable
+fun UnplugAnimation(modifier: Modifier = Modifier) {
+    val t = rememberInfiniteTransition(label = "unplug")
+    val out by t.animateFloat(
+        0f, 0f,
+        infiniteRepeatable(keyframes {
+            durationMillis = 2400
+            0f at 0
+            0f at 700
+            1f at 1500 using FastOutSlowInEasing
+            1f at 2100
+            0f at 2400
+        }), label = "out"
+    )
+    val led by t.animateFloat(0.25f, 1f, infiniteRepeatable(tween(260), RepeatMode.Reverse), label = "led")
+
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val cy = h * 0.5f
+        // tablero del auto (bloque gris a la derecha) con el conector OBD
+        drawRoundRect(Color(0xFFE5E7EB), Offset(w * 0.62f, h * 0.08f), Size(w * 0.36f, h * 0.84f), CornerRadius(18.dp.toPx()))
+        val portW = w * 0.05f
+        val portH = h * 0.36f
+        val portX = w * 0.62f
+        val port = Path().apply {
+            moveTo(portX, cy - portH / 2)
+            lineTo(portX + portW, cy - portH / 2 + portH * 0.08f)
+            lineTo(portX + portW, cy + portH / 2 - portH * 0.08f)
+            lineTo(portX, cy + portH / 2)
+            close()
+        }
+        drawPath(port, C.Ink)
+        repeat(8) { i ->
+            val py = cy - portH * 0.36f + i * portH * 0.72f / 7
+            drawCircle(Color(0xFFD1D5DB), 2.2.dp.toPx(), Offset(portX + portW * 0.55f, py))
+        }
+        // el ELM327: cuerpo + ficha, se aleja a la izquierda
+        val travel = w * 0.30f * out
+        val bodyW = w * 0.34f
+        val bodyH = h * 0.46f
+        val plugW = w * 0.05f
+        val bodyX = portX - plugW - bodyW - travel
+        drawRoundRect(
+            C.Ink, Offset(bodyX + bodyW, cy - portH * 0.42f), Size(plugW, portH * 0.84f),
+            CornerRadius(3.dp.toPx())
+        )
+        drawRoundRect(
+            Brush.verticalGradient(listOf(Color(0xFF374151), C.Ink)),
+            Offset(bodyX, cy - bodyH / 2), Size(bodyW, bodyH), CornerRadius(14.dp.toPx())
+        )
+        // etiqueta y luz
+        drawRoundRect(C.Accent, Offset(bodyX + bodyW * 0.12f, cy - bodyH * 0.12f), Size(bodyW * 0.5f, bodyH * 0.24f), CornerRadius(4.dp.toPx()))
+        val ledColor = if (out < 0.5f) Color(0xFF22C55E) else C.Bad
+        drawCircle(ledColor.copy(alpha = if (out < 0.5f) led else 1f), 6.dp.toPx(), Offset(bodyX + bodyW * 0.8f, cy - bodyH * 0.25f))
+        // flecha que indica tirar
+        val ax = bodyX - w * 0.04f
+        val alpha = (1f - out).coerceIn(0.2f, 1f)
+        drawLine(C.Accent.copy(alpha = alpha), Offset(ax, cy), Offset(ax - w * 0.14f, cy), 5.dp.toPx(), StrokeCap.Round)
+        drawLine(C.Accent.copy(alpha = alpha), Offset(ax - w * 0.14f, cy), Offset(ax - w * 0.09f, cy - h * 0.08f), 5.dp.toPx(), StrokeCap.Round)
+        drawLine(C.Accent.copy(alpha = alpha), Offset(ax - w * 0.14f, cy), Offset(ax - w * 0.09f, cy + h * 0.08f), 5.dp.toPx(), StrokeCap.Round)
+    }
+}

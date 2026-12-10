@@ -109,3 +109,27 @@ function url_base(): string
     $dir = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'])), '/');
     return $https . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost') . $dir;
 }
+
+/** "abc 1234", "ABC-1234" -> "ABC1234" */
+function normalizar_matricula(string $m): string
+{
+    return preg_replace('/[^A-Z0-9]/', '', strtoupper($m));
+}
+
+/** VIN de un auto por su matrícula exacta, o null. */
+function vin_por_matricula(string $mat): ?string
+{
+    $q = normalizar_matricula($mat);
+    if (strlen($q) < 4) return null;
+    foreach (glob(AUTOS_DIR . '/*.json') ?: [] as $f) {
+        $a = leer_json($f);
+        if (normalizar_matricula($a['carflow']['matricula'] ?? '') === $q && vin_valido($a['vin'] ?? '')) return $a['vin'];
+    }
+    return null;
+}
+
+/** Escaneos que llegaron sin VIN (uno por tablet). */
+function archivos_sin_vin(): array
+{
+    return glob(AUTOS_DIR . '/SIN-VIN-*.json') ?: [];
+}

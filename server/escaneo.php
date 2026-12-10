@@ -8,6 +8,8 @@ $in = json_decode(file_get_contents('php://input', false, null, 0, 300000) ?: ''
 if (!is_array($in)) { http_response_code(400); exit('{"error":"json"}'); }
 
 $vin = strtoupper(trim((string)($in['vin'] ?? '')));
+// Sin VIN: si la app mandó la matrícula del auto, se usa para encontrarlo
+if (!vin_valido($vin) && !empty($in['matricula'])) $vin = vin_por_matricula((string)$in['matricula']) ?? '';
 if (!vin_valido($vin)) $vin = 'SIN-VIN-' . substr(preg_replace('/[^A-Z0-9]/', '', strtoupper((string)($in['equipo'] ?? 'X'))), 0, 20);
 
 $fallas = [];

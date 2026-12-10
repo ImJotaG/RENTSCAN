@@ -73,6 +73,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         if (serverKey.isBlank()) return
         val data = Server.json(mapOf(
             "vin" to vin,
+            "matricula" to manualPlate,
             "equipo" to "${Build.MANUFACTURER} ${Build.MODEL}",
             "version" to BuildConfig.VERSION_NAME,
             "accion" to accion,
@@ -187,10 +188,66 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         sendScan("Conectar y analizar")
     }
 
+    // ---------- aviso de desenchufar ----------
+    var showUnplug by mutableStateOf(false); private set
+    private var alarmJob: Job? = null
+
+    /** Botón Desconectar: corta y avisa a los gritos que hay que sacar el ELM del auto. */
+    fun disconnectByUser() {
+        disconnect()
+        showUnplug = true
+        alarmJob?.cancel()
+        alarmJob = viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            val vib = ctx.getSystemService(android.os.Vibrator::class.java)
+            val tone = runCatching { android.media.ToneGenerator(android.media.AudioManager.STREAM_ALARM, 90) }.getOrNull()
+            try {
+                while (isActive && showUnplug) {
+                    runCatching { vib?.vibrate(android.os.VibrationEffect.createWaveform(longArrayOf(0, 350, 150, 350), -1)) }
+                    runCatching { tone?.startTone(android.media.ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 700) }
+                    delay(3500)
+                }
+            } finally {
+                tone?.release()
+            }
+        }
+    }
+
+    fun unplugDone() {
+        showUnplug = false
+        alarmJob?.cancel()
+    }
+
+    // ---------- vincular un auto que no informa el VIN ----------
+    var plateResults by mutableStateOf<List<Server.Resultado>>(emptyList()); private set
+    var plateSearching by mutableStateOf(false); private set
+    private var manualPlate: String? = null
+
+    fun searchPlate(q: String) {
+        if (serverKey.isBlank() || q.trim().length < 3) return
+        viewModelScope.launch {
+            plateSearching = true
+            plateResults = Server.buscar(serverKey, q.trim())
+            plateSearching = false
+            if (plateResults.isEmpty()) message = "No encontré ese auto en el panel"
+        }
+    }
+
+    fun linkCar(r: Server.Resultado) {
+        vin = r.vin
+        brand = Vin.brand(r.vin)
+        manualPlate = r.matricula
+        plateResults = emptyList()
+        loadAutoInfo(r.vin)
+        sendScan("Vincular a ${r.matricula}")
+        message = "Escaneo vinculado a ${r.matricula}"
+    }
+
     fun disconnect() {
         stopLive()
         livePids.clear(); live.clear(); battery = null; mil = null; tab = 0
         vin = null; brand = null; autoInfo = null; carPhoto = null; brandLogo = null
+        manualPlate = null; plateResults = emptyList()
         uds = null; modules.clear(); moduleDtcs.clear(); moduleErrors.clear()
         elm?.close()
         obd = null
