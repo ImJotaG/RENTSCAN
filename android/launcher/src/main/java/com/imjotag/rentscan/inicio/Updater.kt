@@ -25,12 +25,14 @@ class Updater(private val ctx: Context) {
 
     /** Devuelve la versión nueva del launcher (versiones "inicio-v0.1.N") si hay una mayor a la instalada. */
     suspend fun check(): Release? = withContext(Dispatchers.IO) {
-        val c = URL("https://api.github.com/repos/ImJotaG/RENTSCAN/releases?per_page=15").openConnection() as HttpURLConnection
+        val c = URL("https://api.github.com/repos/ImJotaG/RENTSCAN/releases?per_page=100").openConnection() as HttpURLConnection
         c.connectTimeout = 8000
         c.readTimeout = 10000
         c.setRequestProperty("Accept", "application/vnd.github+json")
         if (c.responseCode != 200) throw IllegalStateException("GitHub respondió ${c.responseCode}")
         val arr = org.json.JSONArray(c.inputStream.bufferedReader().use { it.readText() })
+        // GitHub no las devuelve en orden de número: se busca la mayor
+        var best: Release? = null
         for (i in 0 until arr.length()) {
             val j = arr.getJSONObject(i)
             val tag = j.getString("tag_name")
@@ -39,10 +41,11 @@ class Updater(private val ctx: Context) {
             val assets = j.getJSONArray("assets")
             val apk = (0 until assets.length()).map { assets.getJSONObject(it) }
                 .firstOrNull { it.getString("name") == "rentscan-inicio.apk" } ?: continue
-            return@withContext if (number <= BuildConfig.VERSION_CODE) null
-            else Release(number, tag.removePrefix("inicio-v"), apk.getString("browser_download_url"))
+            if (best == null || number > best.number) {
+                best = Release(number, tag.removePrefix("inicio-v"), apk.getString("browser_download_url"))
+            }
         }
-        null
+        best?.takeIf { it.number > BuildConfig.VERSION_CODE }
     }
 
     /** Android pide una sola vez permitir instalar apps desde RentScan. */
