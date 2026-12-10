@@ -346,7 +346,10 @@ private fun AppsScreen(act: MainActivity, onClose: () -> Unit) {
                 Button(onClick = onClose) { Text("Volver al inicio") }
             }
         }
-        Text("Versión del inicio ${BuildConfig.VERSION_NAME}", color = Muted, fontSize = 12.sp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Versión del inicio ${BuildConfig.VERSION_NAME}", color = Muted, fontSize = 12.sp)
+            TextButton(onClick = { act.checkUpdateNow() }) { Text("Buscar actualización") }
+        }
         Spacer(Modifier.height(16.dp))
 
         if (picking == null) {

@@ -132,6 +132,20 @@ class MainActivity : ComponentActivity() {
         startActivity(Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
+    /** Botón "Buscar actualización" en Otras apps: avisa siempre el resultado. */
+    fun checkUpdateNow() {
+        lifecycleScope.launch {
+            try {
+                update = updater.check()
+                Toast.makeText(this@MainActivity,
+                    update?.let { "Hay una versión nueva: ${it.name}. Tocá Actualizar en el inicio." } ?: "Ya tenés la última versión (${BuildConfig.VERSION_NAME})",
+                    Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                Toast.makeText(this@MainActivity, "No se pudo buscar: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     fun installUpdate(onProgress: (Float) -> Unit, onDone: () -> Unit) {
         val r = update ?: return
         if (!updater.canInstall()) {

@@ -21,31 +21,26 @@ class Updater(private val ctx: Context) {
 
     data class Release(val number: Int, val name: String, val apkUrl: String)
 
-    private val api = "https://api.github.com/repos/ImJotaG/RENTSCAN/releases/latest"
 
-    /** Devuelve la versión nueva del launcher (versiones "inicio-v0.1.N") si hay una mayor a la instalada. */
+    /**
+     * Devuelve la versión nueva si hay una mayor a la instalada.
+     * Pregunta por el link fijo "latest/download/rentscan-inicio.apk": GitHub contesta con una
+     * redirección a ".../download/v0.1.N/rentscan-inicio.apk" y de ahí sale el número.
+     * Así no se usa la API de GitHub, que corta si se consulta muy seguido.
+     */
     suspend fun check(): Release? = withContext(Dispatchers.IO) {
-        val c = URL("https://api.github.com/repos/ImJotaG/RENTSCAN/releases?per_page=100").openConnection() as HttpURLConnection
+        val c = URL("https://github.com/ImJotaG/RENTSCAN/releases/latest/download/rentscan-inicio.apk").openConnection() as HttpURLConnection
+        c.instanceFollowRedirects = false
+        c.requestMethod = "HEAD"
         c.connectTimeout = 8000
         c.readTimeout = 10000
-        c.setRequestProperty("Accept", "application/vnd.github+json")
-        if (c.responseCode != 200) throw IllegalStateException("GitHub respondió ${c.responseCode}")
-        val arr = org.json.JSONArray(c.inputStream.bufferedReader().use { it.readText() })
-        // GitHub no las devuelve en orden de número: se busca la mayor
-        var best: Release? = null
-        for (i in 0 until arr.length()) {
-            val j = arr.getJSONObject(i)
-            val tag = j.getString("tag_name")
-            if (!tag.startsWith("inicio-v")) continue
-            val number = tag.substringAfterLast('.').toIntOrNull() ?: continue
-            val assets = j.getJSONArray("assets")
-            val apk = (0 until assets.length()).map { assets.getJSONObject(it) }
-                .firstOrNull { it.getString("name") == "rentscan-inicio.apk" } ?: continue
-            if (best == null || number > best.number) {
-                best = Release(number, tag.removePrefix("inicio-v"), apk.getString("browser_download_url"))
-            }
-        }
-        best?.takeIf { it.number > BuildConfig.VERSION_CODE }
+        val code = c.responseCode
+        val loc = c.getHeaderField("Location")
+        c.disconnect()
+        if (code !in 300..399 || loc == null) throw IllegalStateException("GitHub respondió $code")
+        val tag = Regex("/download/(v[0-9.]+)/").find(loc)?.groupValues?.get(1) ?: return@withContext null
+        val number = tag.substringAfterLast('.').toIntOrNull() ?: return@withContext null
+        if (number <= BuildConfig.VERSION_CODE) null else Release(number, tag.removePrefix("v"), loc)
     }
 
     /** Android pide una sola vez permitir instalar apps desde RentScan. */

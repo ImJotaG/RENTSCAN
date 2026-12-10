@@ -63,8 +63,11 @@ jobs:
           tag_name: v0.1.${{ github.run_number }}
           name: RentScan 0.1.${{ github.run_number }}
           body: ${{ github.event.head_commit.message }}
-          files: RentScan.apk
+          files: |
+            RentScan.apk
+            rentscan-inicio.apk
 
+      # (Transición) también como pre-release, para los launchers 0.1.19 a 0.1.22 que buscan acá.
       # El launcher va en su propia versión (marcada "pre-release" para que no sea la
       # "última" que lee RentScan); el launcher la busca por el prefijo inicio-v
       - name: Publicar launcher
