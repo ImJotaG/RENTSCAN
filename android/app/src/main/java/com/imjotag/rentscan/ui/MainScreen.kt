@@ -163,31 +163,72 @@ private fun UpdateBanner(vm: ScanViewModel) {
 @SuppressLint("MissingPermission")
 @Composable
 private fun DevicesScreen(vm: ScanViewModel) {
-    // El OBD primero (nombres típicos de los ELM)
-    val list = vm.paired.sortedByDescending {
-        val n = (it.name ?: "").uppercase()
-        n.contains("OBD") || n.contains("ELM") || n.contains("LINK")
+    if (vm.showDeviceList) { DeviceList(vm); return }
+    val t = rememberInfiniteTransition(label = "boton")
+    val pulse by t.animateFloat(1f, 1.05f, infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "p")
+    val ring by t.animateFloat(0f, 1f, infiniteRepeatable(tween(1800)), label = "r")
+    Column(
+        Modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text("1. Enchufá el escáner en el auto", fontSize = 20.sp, color = C.Muted)
+        Text("2. Poné contacto", fontSize = 20.sp, color = C.Muted)
+        Text("3. Tocá el botón", fontSize = 20.sp, color = C.Muted)
+        Spacer(Modifier.height(36.dp))
+        Box(contentAlignment = Alignment.Center) {
+            // onda que sale del botón
+            Box(
+                Modifier.size(300.dp).scale(1f + ring * 0.35f).clip(RoundedCornerShape(50))
+                    .background(C.Accent.copy(alpha = (1f - ring) * 0.25f))
+            )
+            Box(
+                Modifier.size(300.dp).scale(pulse).clip(RoundedCornerShape(50)).background(C.Accent)
+                    .clickable(enabled = vm.busy == null) { vm.connectAuto() },
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Outlined.DirectionsCar, null, tint = Color.White, modifier = Modifier.size(84.dp))
+                    Text("Conectarse", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("al auto", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold)
+                }
+            }
+        }
+        Spacer(Modifier.height(40.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Versión ${BuildConfig.VERSION_NAME}", color = C.Muted, fontSize = 12.sp)
+            Spacer(Modifier.width(8.dp))
+            TextButton(onClick = { vm.checkUpdate(manual = true) }) { Text("Buscar actualización") }
+            TextButton(onClick = { vm.loadPaired(); vm.showDeviceList = true }) { Text("Elegir otro escáner") }
+        }
     }
+}
+
+/** Lista de dispositivos Bluetooth: solo si no se encontró el escáner solo, o si se pide. */
+@SuppressLint("MissingPermission")
+@Composable
+private fun DeviceList(vm: ScanViewModel) {
     Column {
-        Title("Elegí el ELM327", "Vinculado en el Bluetooth de la tablet (PIN 1234 o 0000).")
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Title("Elegí el escáner", "Tiene que estar vinculado en el Bluetooth de la tablet (PIN 1234 o 0000).")
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { vm.showDeviceList = false }) { Text("Volver") }
+        }
         OutlinedButton(onClick = { vm.loadPaired() }) { Text("Actualizar lista") }
         Spacer(Modifier.height(16.dp))
-        if (list.isEmpty()) Text("No hay dispositivos vinculados.", color = C.Muted)
+        if (vm.paired.isEmpty()) Text("No hay dispositivos vinculados.", color = C.Muted)
         LazyVerticalGrid(
             columns = GridCells.Adaptive(280.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.weight(1f)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            gridItems(list, key = { it.address }) { d ->
-                val obd = (d.name ?: "").uppercase().let { it.contains("OBD") || it.contains("ELM") || it.contains("LINK") }
+            gridItems(vm.paired, key = { it.address }) { d ->
                 Card(
-                    onClick = { vm.connect(d) },
-                    modifier = Modifier.animateItem(),
-                    colors = CardDefaults.cardColors(containerColor = if (obd) Color(0xFFFFF4EC) else C.Soft)
+                    onClick = { vm.showDeviceList = false; vm.connect(d) },
+                    colors = CardDefaults.cardColors(containerColor = C.Soft)
                 ) {
                     Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Bluetooth, null, tint = if (obd) C.Accent else C.Muted)
+                        Icon(Icons.Outlined.Bluetooth, null, tint = C.Accent)
                         Spacer(Modifier.width(12.dp))
                         Column {
                             Text(d.name ?: "Sin nombre", fontWeight = FontWeight.SemiBold)
@@ -196,11 +237,6 @@ private fun DevicesScreen(vm: ScanViewModel) {
                     }
                 }
             }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Versión ${BuildConfig.VERSION_NAME}", color = C.Muted, fontSize = 12.sp)
-            Spacer(Modifier.width(8.dp))
-            TextButton(onClick = { vm.checkUpdate(manual = true) }) { Text("Buscar actualización") }
         }
     }
 }

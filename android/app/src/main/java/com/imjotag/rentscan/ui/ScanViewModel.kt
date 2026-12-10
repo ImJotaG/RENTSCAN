@@ -147,6 +147,35 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             .getOrNull() ?: emptyList()
     }
 
+    /**
+     * El escáner a usar sin preguntar: el último que funcionó, si no el que se llame
+     * OBD / ELM / LINK, y si hay un solo dispositivo vinculado, ese.
+     */
+    @SuppressLint("MissingPermission")
+    fun scanner(): BluetoothDevice? {
+        val last = prefs.getString("ultimo_elm", null)
+        paired.firstOrNull { it.address == last }?.let { return it }
+        paired.firstOrNull {
+            val n = (it.name ?: "").uppercase().replace(" ", "")
+            n.contains("OBD") || n.contains("ELM") || n.contains("LINK") || n.contains("VGATE")
+        }?.let { return it }
+        return paired.singleOrNull()
+    }
+
+    /** El botón gigante "Conectarse al auto". */
+    fun connectAuto() {
+        loadPaired()
+        val d = scanner()
+        if (d == null) {
+            message = if (paired.isEmpty()) "No hay ningún escáner vinculado en el Bluetooth de la tablet" else "No encontré el escáner OBD: elegilo de la lista"
+            showDeviceList = true
+            return
+        }
+        connect(d)
+    }
+
+    var showDeviceList by mutableStateOf(false)
+
     @SuppressLint("MissingPermission")
     fun connect(device: BluetoothDevice) = task("Conectando con ${device.name}…", "Conectar") {
         disconnect()
@@ -156,6 +185,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             elm = c
             c.connect()
             connectStep = 2
+            prefs.edit().putString("ultimo_elm", device.address).apply()
             busy = "Esperando al auto…"
             val o = ObdService(c)
             cancelWait = false
